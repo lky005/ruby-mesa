@@ -22,18 +22,19 @@ DIR=$(cd "$(dirname "$0")" && pwd)
 REPO=$(cd "$DIR/.." && pwd)
 ROOT=${ROOT:-$REPO/toolchain}
 MESA=${MESA:-$ROOT/mesa}
-TOOLBIN=$ROOT/llvm/bin
-PYBIN=$ROOT/python/bin
-HOSTDEPS=$ROOT/hostdeps
-SHIM=$ROOT/shim
-LIPO=$ROOT/shimbin
+TOOLBIN=${TOOLBIN:-$ROOT/llvm/bin}
+PYBIN=${PYBIN:-$ROOT/python/bin}
+HOSTDEPS=${HOSTDEPS:-$ROOT/hostdeps}
+SHIM=${SHIM:-$REPO/shim}
+LIPO=${LIPO:-$ROOT/shimbin}
+BISON=${BISON:-$ROOT/bison/bin}
 CROSS=${CROSS:-$DIR/ios-arm64-cross.txt}
 PREGEN=${PREGEN:-$REPO/pregen}
 
 WITH_EGL=${WITH_EGL:-0}
 WITH_GLES=${WITH_GLES:-0}
 
-export PATH="$LIPO:$HOSTDEPS/bin:$PYBIN:$TOOLBIN:$ROOT/bison/bin:$PATH"
+export PATH="$LIPO:$HOSTDEPS/bin:$PYBIN:$TOOLBIN:$BISON:$PATH"
 if [ -d "$HOME/Library/Python/3.9/bin" ]; then
   export PATH="$HOME/Library/Python/3.9/bin:$PATH"
 fi
