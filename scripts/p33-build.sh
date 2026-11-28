@@ -69,22 +69,12 @@ stage=${1:-ios}
 
 case "$stage" in
 pregen)
-  if [ ! -f "$MESA/src/panfrost/libpan/pregen/libpan_shaders_v9.h" ]; then
-    [ -f "$PREGEN/libpan_shaders_v9.h" ] || {
-      echo "missing bundled pregen data under $PREGEN" >&2
-      exit 2
-    }
-    mkdir -p "$MESA/src/panfrost/libpan/pregen"
-    cp "$PREGEN"/libpan_shaders_v9.h \
-       "$PREGEN"/libpan_shaders_v9.c \
-       "$PREGEN"/libpan_v9.h \
-       "$PREGEN"/libpan_v9.cpp \
-       "$MESA/src/panfrost/libpan/pregen/"
-  fi
+  # Host tools plus the v9 pregen from a PRISTINE upstream tree (the lab
+  # P3.3a path). The patch line removes the clc/pregen generator wiring, so
+  # a patched tree cannot build these; pass MESA=<pristine checkout>.
   if [ ! -f "$MESA/build-native/build.ninja" ]; then
     meson setup "$MESA/build-native" "$MESA" \
-      -Dgallium-drivers=panfrost \
-      -Dinstall-mesa-clc=true -Dpanfrost-rust=false \
+      -Dgallium-drivers=panfrost -Dpanfrost-rust=false \
       -Dshared-llvm=disabled $RTTI_ARG -Dplatforms=macos \
       -Dvulkan-drivers= -Dglx=disabled -Degl=disabled -Dopengl=false \
       -Dgles1=disabled -Dgles2=disabled -Dbuild-tests=false \
@@ -94,30 +84,34 @@ pregen)
       --wrap-mode=nodownload
   fi
 
-  # Host tools are needed downstream either way (VK uses mesa_clc and
-  # panfrost_compile; the GL pregen refresh uses mesa_clc). mesa_clc has no
-  # stable per-file ninja target name, so build the native tree in full.
+  # Host tools are needed downstream either way (VK uses mesa_clc,
+  # vtn_bindgen2 and panfrost_compile); publish them under <repo>/hostbin.
   ninja -C "$MESA/build-native"
   CLC="$MESA/build-native/src/compiler/clc/mesa_clc"
   if [ -x "$CLC" ] && ! otool -l "$CLC" | grep -q "$TOOLBIN"; then
     install_name_tool -add_rpath "$TOOLBIN" "$CLC"
   fi
+  mkdir -p "$REPO/hostbin"
+  for t in src/compiler/clc/mesa_clc src/compiler/spirv/vtn_bindgen2 \
+           src/panfrost/clc/panfrost_compile; do
+    if [ -x "$MESA/build-native/$t" ]; then
+      cp "$MESA/build-native/$t" "$REPO/hostbin/"
+    fi
+  done
 
-  # The full native build above also produces the libpan pregen generator
-  # output when the generator target exists (unpatched trees). The patch
-  # line replaces it with bundled data, so a fresh tree produces nothing
-  # here; refresh only when the generator actually ran.
+  # Refresh both the in-tree copy and the bundled pregen when the pristine
+  # generator ran.
   BROOT="$MESA/build-native/src/panfrost/libpan"
   if [ -f "$BROOT/libpan_shaders_v9.h" ] && [ -f "$BROOT/libpan_shaders_v9.c" ]; then
-    mkdir -p "$MESA/src/panfrost/libpan/pregen"
-    cp "$BROOT/libpan_shaders_v9.h" \
-       "$BROOT/libpan_shaders_v9.c" \
-       "$BROOT/libpan_v9.h" \
-       "$BROOT/libpan_v9.cpp" \
+    mkdir -p "$MESA/src/panfrost/libpan/pregen" "$PREGEN"
+    cp "$BROOT"/libpan_shaders_v9.h "$BROOT"/libpan_shaders_v9.c \
+       "$BROOT"/libpan_v9.h "$BROOT"/libpan_v9.cpp \
        "$MESA/src/panfrost/libpan/pregen/"
-    echo "pregen refreshed: $MESA/src/panfrost/libpan/pregen"
+    cp "$BROOT"/libpan_shaders_v9.h "$BROOT"/libpan_shaders_v9.c \
+       "$BROOT"/libpan_v9.h "$BROOT"/libpan_v9.cpp "$PREGEN"/
+    echo "pregen refreshed: $PREGEN"
   else
-    echo "pregen generator absent (patch line uses bundled data); keeping $PREGEN"
+    echo "pregen generator absent (patched tree?); keeping $PREGEN" >&2
   fi
   ;;
 
