@@ -22,7 +22,7 @@ on:
       - ".github/workflows/mesa.yml"
 
 concurrency:
-  group: mesa-${{ github.ref }}
+  group: mesa-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -78,15 +78,18 @@ jobs:
           brew install llvm@19 bison pkgconf
           LLVM_PREFIX=$(brew --prefix llvm@19)
           BISON_PREFIX=$(brew --prefix bison)
+          PKGCONF_PREFIX=$(brew --prefix pkgconf)
           python3 -m venv .venv
           .venv/bin/pip install --upgrade pip >/dev/null
           .venv/bin/pip install meson==1.7.2 ninja==1.11.1
           echo "TOOLBIN=$LLVM_PREFIX/bin" >> "$GITHUB_ENV"
           echo "BISON=$BISON_PREFIX/bin" >> "$GITHUB_ENV"
           echo "LLVM_CONFIG=$LLVM_PREFIX/bin/llvm-config" >> "$GITHUB_ENV"
+          echo "PKG_CONFIG=$PKGCONF_PREFIX/bin/pkg-config" >> "$GITHUB_ENV"
           echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
           echo "$LLVM_PREFIX/bin" >> "$GITHUB_PATH"
           echo "$BISON_PREFIX/bin" >> "$GITHUB_PATH"
+          echo "$PKGCONF_PREFIX/bin" >> "$GITHUB_PATH"
 
       - name: Cross file
         run: |

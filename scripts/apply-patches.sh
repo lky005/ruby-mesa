@@ -27,12 +27,14 @@ case "$LINE" in
 gl)
     PIN=$PIN_MESA
     PATCHES="$REPO/patches/mesa-49f13b7-p33a.patch $REPO/patches/mesa-49f13b7-p33b.patch"
-    SHAS="$SHA_P33A $SHA_P33B"
+    SHAS="$SHA_P33A
+$SHA_P33B"
     ;;
 vk)
     PIN=$PIN_JV
     PATCHES="$REPO/patches/p35-a2.patch $REPO/patches/p36-a.patch"
-    SHAS="$SHA_P35A2 $SHA_P36A"
+    SHAS="$SHA_P35A2
+$SHA_P36A"
     ;;
 *)
     echo "usage: $0 <tree> gl|vk" >&2
