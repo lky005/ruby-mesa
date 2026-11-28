@@ -41,6 +41,15 @@ if [ -d "$HOME/Library/Python/3.9/bin" ]; then
 fi
 export PKG_CONFIG_PATH="$HOSTDEPS/lib/pkgconfig:${PKG_CONFIG_PATH:-}"
 
+# Mesa must match the LLVM RTTI setting: the lab's static LLVM has RTTI off,
+# while a brew LLVM has it on.
+RTTI_ARG=-Dcpp_rtti=false
+if [ -x "$TOOLBIN/llvm-config" ]; then
+  case "$("$TOOLBIN/llvm-config" --has-rtti 2>/dev/null)" in
+    YES) RTTI_ARG=-Dcpp_rtti=true ;;
+  esac
+fi
+
 if [ "$WITH_EGL" = "1" ] && [ "$WITH_GLES" = "1" ]; then
   EGL_ARGS="-Degl=enabled -Dopengl=true -Dgles1=disabled -Dgles2=enabled -Degl-native-platform=surfaceless"
   BUILD=${BUILD:-$MESA/build-ios-b}
@@ -59,7 +68,7 @@ pregen)
   if [ ! -f "$MESA/build-native/build.ninja" ]; then
     meson setup "$MESA/build-native" "$MESA" \
       -Dgallium-drivers=panfrost -Dpanfrost-rust=false \
-      -Dshared-llvm=disabled -Dcpp_rtti=false -Dplatforms=macos \
+      -Dshared-llvm=disabled $RTTI_ARG -Dplatforms=macos \
       -Dvulkan-drivers= -Dglx=disabled -Degl=disabled -Dopengl=false \
       -Dgles1=disabled -Dgles2=disabled -Dbuild-tests=false \
       "-Dc_args=-I$SHIM/include -I$HOSTDEPS/include" \
