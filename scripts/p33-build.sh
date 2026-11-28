@@ -79,7 +79,7 @@ pregen)
   fi
   if [ ! -f "$MESA/build-native/build.ninja" ]; then
     meson setup "$MESA/build-native" "$MESA" \
-      -Dgallium-drivers=panfrost -Dvulkan-drivers=panfrost -Dtools=panfrost \
+      -Dgallium-drivers=panfrost -Dtools=panfrost \
       -Dinstall-mesa-clc=true -Dpanfrost-rust=false \
       -Dshared-llvm=disabled $RTTI_ARG -Dplatforms=macos \
       -Dvulkan-drivers= -Dglx=disabled -Degl=disabled -Dopengl=false \
