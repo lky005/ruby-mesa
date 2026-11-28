@@ -91,13 +91,13 @@ pregen)
   fi
 
   # Host tools are needed downstream either way (VK uses mesa_clc and
-  # panfrost_compile; the GL pregen refresh uses mesa_clc).
-  ninja -C "$MESA/build-native" src/compiler/clc/mesa_clc
+  # panfrost_compile; the GL pregen refresh uses mesa_clc). mesa_clc has no
+  # stable per-file ninja target name, so build the native tree in full.
+  ninja -C "$MESA/build-native"
   CLC="$MESA/build-native/src/compiler/clc/mesa_clc"
   if [ -x "$CLC" ] && ! otool -l "$CLC" | grep -q "$TOOLBIN"; then
     install_name_tool -add_rpath "$TOOLBIN" "$CLC"
   fi
-  ninja -C "$MESA/build-native" src/panfrost/libpan/panfrost_compile 2>/dev/null || true
 
   # The patch line replaces the upstream libpan pregen generator with the
   # bundled data, so a fresh tree has no generator target. Refresh only when
