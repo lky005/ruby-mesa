@@ -15,11 +15,13 @@ toolchain/
 ├── hostdeps/        glslang, Vulkan header helpers, pkg-config:
 │   ├── bin/ (pkg-config, glslang, glslangValidator)
 │   ├── include/ lib/ lib/pkgconfig/
-├── shim/            macOS stub headers for cross builds
-│   └── include/ (sys/sysmacros.h with major/minor/makedev = 0, ...)
 ├── bison/           Bison 3.8.2 (bin/)
 └── shimbin/         lipo shim (bin/lipo)
 ```
+
+The cross-build stub headers live in the repository itself
+(`shim/include`: libdrm headers plus the `sys/sysmacros.h` and
+`sys/eventfd.h` stubs); `p33-build.sh` uses `SHIM=<repo>/shim` by default.
 
 Versions the gates were built with: Python 3.12.13, meson 1.7.2, ninja
 1.11.1, LLVM 19.1.7, SPIRV-Tools 2025.5, glslang 16.6.0, Bison 3.8.2,
@@ -63,7 +65,7 @@ meson setup build-ios-vk jimvulkan --cross-file scripts/ios-arm64-cross.txt \
   -Dgallium-drivers= -Dvulkan-drivers=panfrost -Dllvm=disabled \
   -Dmesa-clc=system -Dprecomp-compiler=system -Dplatforms=macos \
   -Dglx=disabled -Dspirv-tools=disabled -Dshader-cache=disabled \
-  -Dbuild-tests=false -Dc_args=-I$PWD/toolchain/shim/include \
+  -Dbuild-tests=false -Dc_args=-I$PWD/shim/include \
   --wrap-mode=nodownload
 ninja -C build-ios-vk
 ```

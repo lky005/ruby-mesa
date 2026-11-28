@@ -16,7 +16,7 @@ Two upstream trees are pinned and patched:
 | Tree | Upstream | Pin | Patches | Result |
 |---|---|---|---|---|
 | GL | Mesa 27.0.0-devel | `49f13b7fd40bbd5d6659c740a79b0608ae8d28ba` | `mesa-49f13b7-p33a.patch`, `mesa-49f13b7-p33b.patch` | Panfrost GLES 3.1 (`libEGL`/`libGLESv2`/`libgallium`) |
-| VK | JimVulkan mali-panvk v1.6.0 | `58f2c55854bd48b18df756edb11f187af9cd2fde` | `p35-a2.patch`, `p36-a.patch` | PanVK v9 ICD (`libvulkan`/`libgallium`) |
+| VK | JimVulkan mali-panvk v1.6.0 | `58f2c55854bd48b18df756edb11f187af9cd2fde` | `p35-a2.patch`, `p36-a.patch` | PanVK v9 ICD (`libvulkan_panfrost` + `libgallium`) |
 
 The kernel side is the RubyGPU driver in the main repository (0352/0360
 lines); the userclient speaks the Panfrost kmod surface subset. The GL tree
@@ -33,15 +33,17 @@ patches/    the pinned series (GL and VK)
 pregen/     libpan v9 shader data generated on x86_64 (4 files)
 scripts/    build helpers: p33-build.sh (GL Gates A/B), gen-cross.sh,
             apply-patches.sh, build-bench.sh (VK smoke apps)
-examples/   ruby_gl_test.c, vkbench.c, vkcube3d.c, sweetfb_bridge.h
+examples/   ruby_gl_test.c, ruby_p34a.c, sweetfb_bridge.h, vkbench.c, vkcube3d.c
 docs/       BUILD.md (toolchain and two-tree recipe), LEGAL.md
 ```
 
 ## Quick start
 
 ```sh
-# 1. Toolchain: put llvm/, python/, hostdeps/, shim/, bison/, shimbin/
-#    under ./toolchain (see docs/BUILD.md).
+# 1. Toolchain: put llvm/, python/, hostdeps/, bison/, shimbin/ under
+#    ./toolchain (see docs/BUILD.md); the cross-build stub headers live in
+#    the repo's ./shim. meson/ninja: python3 -m pip install meson ninja
+#    (the CI pins meson 1.7.2 / ninja 1.11.1).
 
 # 2. Cross file (needs the iOS SDK from Xcode):
 sh scripts/gen-cross.sh
@@ -61,11 +63,18 @@ sh scripts/apply-patches.sh jimvulkan vk
 MESA=./mesa bash scripts/p33-build.sh pregen        # x86_64 pregen (optional)
 MESA=./mesa bash scripts/p33-build.sh ios           # Gate A static libs
 MESA=./mesa WITH_EGL=1 WITH_GLES=1 bash scripts/p33-build.sh ios  # Gate B
+
+# 5. VK tree (PanVK v9 ICD): configure/build per docs/BUILD.md ("VK tree");
+#    the same cross file and pregen are used, then link the smoke apps with
+#    scripts/build-bench.sh.
 ```
 
-The CI `apply-check` job verifies the patch series against the upstream pins
-on every push; the full macOS gate jobs are manual (`workflow_dispatch`) and
-are being wired in the open (M3c).
+CI has two jobs. `apply-check` runs on pushes that touch `patches/`,
+`scripts/`, `pregen/` or the workflow, and verifies the series against the
+upstream pins (plus script syntax). The macOS `gates` job is manual
+(`workflow_dispatch`, `full_build=true`): Gate A (panfrost static libs)
+passes on Actions; Gate B (EGL/GLES + `ruby_gl_test`) is being iterated in
+the open.
 
 ## Not guaranteed
 
