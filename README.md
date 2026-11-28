@@ -1,0 +1,83 @@
+# ruby-mesa
+
+An experimental port of Mesa to iOS on the XNU kernel, for the Mali-G68 GPU
+of the MediaTek MT6877 platform. This repository carries the delta only:
+patches, a v9 shader pregen, build scripts and small smoke apps. It vendors
+no upstream tree and ships no binaries.
+
+> **Experimental.** The device evidence for this line lives in the
+> `lky005/ruby-ios-bringup` GPU records (P3.3a/b, P3.5, P3.6). No frame-rate,
+> composition or packaging guarantee is made.
+
+## What this is
+
+Two upstream trees are pinned and patched:
+
+| Tree | Upstream | Pin | Patches | Result |
+|---|---|---|---|---|
+| GL | Mesa 27.0.0-devel | `49f13b7fd40bbd5d6659c740a79b0608ae8d28ba` | `mesa-49f13b7-p33a.patch`, `mesa-49f13b7-p33b.patch` | Panfrost GLES 3.1 (`libEGL`/`libGLESv2`/`libgallium`) |
+| VK | JimVulkan mali-panvk v1.6.0 | `58f2c55854bd48b18df756edb11f187af9cd2fde` | `p35-a2.patch`, `p36-a.patch` | PanVK v9 ICD (`libvulkan`/`libgallium`) |
+
+The kernel side is the RubyGPU driver in the main repository (0352/0360
+lines); the userclient speaks the Panfrost kmod surface subset. The GL tree
+uses the upstream `panfrost` / `libpan` code with the XNU kmod backend; the
+VK tree is the JimVulkan v9 userland on top of the same backend.
+
+Patches are hashed and checked before they are applied
+(`scripts/apply-patches.sh` carries the expected sha256 values).
+
+## Layout
+
+```text
+patches/    the pinned series (GL and VK)
+pregen/     libpan v9 shader data generated on x86_64 (4 files)
+scripts/    build helpers: p33-build.sh (GL Gates A/B), gen-cross.sh,
+            apply-patches.sh, build-bench.sh (VK smoke apps)
+examples/   ruby_gl_test.c, vkbench.c, vkcube3d.c, sweetfb_bridge.h
+docs/       BUILD.md (toolchain and two-tree recipe), LEGAL.md
+```
+
+## Quick start
+
+```sh
+# 1. Toolchain: put llvm/, python/, hostdeps/, shim/, bison/, shimbin/
+#    under ./toolchain (see docs/BUILD.md).
+
+# 2. Cross file (needs the iOS SDK from Xcode):
+sh scripts/gen-cross.sh
+
+# 3. Patched trees:
+git clone https://github.com/chaotic-cx/mesa-mirror.git mesa
+git -C mesa fetch --depth 1 origin 49f13b7fd40bbd5d6659c740a79b0608ae8d28ba
+git -C mesa checkout FETCH_HEAD
+sh scripts/apply-patches.sh mesa gl
+
+git clone https://github.com/JimVulkan/mali-panvk.git jimvulkan
+git -C jimvulkan fetch --depth 1 origin 58f2c55854bd48b18df756edb11f187af9cd2fde
+git -C jimvulkan checkout FETCH_HEAD
+sh scripts/apply-patches.sh jimvulkan vk
+
+# 4. Gates (macOS):
+MESA=./mesa bash scripts/p33-build.sh pregen        # x86_64 pregen (optional)
+MESA=./mesa bash scripts/p33-build.sh ios           # Gate A static libs
+MESA=./mesa WITH_EGL=1 WITH_GLES=1 bash scripts/p33-build.sh ios  # Gate B
+```
+
+The CI `apply-check` job verifies the patch series against the upstream pins
+on every push; the full macOS gate jobs are manual (`workflow_dispatch`) and
+are being wired in the open (M3c).
+
+## Not guaranteed
+
+- No Metal userland here (that research is separate).
+- The device currently runs Android; the GL/VK evidence comes from the lab
+  line (P3.3b Gate B, P3.4/P3.5 device runs in the main repository).
+- Build times, tool versions and Xcode SDK versions are pinned in docs/BUILD
+  but only exercised on one host.
+
+## License
+
+Original code and scripts: MIT (see `LICENSE`). The patches modify Mesa and
+JimVulkan (both MIT); see `NOTICE` and `docs/LEGAL.md` for the upstream
+provenance and the full compliance notes. No Apple firmware, IPSW, dyld
+cache, Metal framework or device dump is included, and none may be added.

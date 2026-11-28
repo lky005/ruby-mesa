@@ -1,0 +1,80 @@
+name: mesa
+
+# apply-check: clone the two pinned upstream trees, apply the patch series
+#   exactly as scripts/apply-patches.sh documents it, and syntax-check the
+#   scripts. It runs on every push that touches the series.
+# gates: the macOS Gate A/B builds need the toolchain layout from
+#   docs/BUILD.md; they land with M3c and stay behind workflow_dispatch.
+#
+# No proxy settings belong in this file; CI runs on GitHub-hosted runners.
+
+on:
+  workflow_dispatch:
+    inputs:
+      full_build:
+        description: run the macOS gate jobs (toolchain must exist; M3c)
+        default: "false"
+  push:
+    paths:
+      - "patches/**"
+      - "scripts/**"
+      - "pregen/**"
+      - ".github/workflows/mesa.yml"
+
+concurrency:
+  group: mesa-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  MESA_PIN: 49f13b7fd40bbd5d6659c740a79b0608ae8d28ba
+  JV_PIN: 58f2c55854bd48b18df756edb11f187af9cd2fde
+
+jobs:
+  apply-check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Fetch pinned GL tree
+        run: |
+          git init mesa
+          git -C mesa remote add origin https://github.com/chaotic-cx/mesa-mirror.git
+          git -C mesa fetch --depth 1 origin "$MESA_PIN"
+          git -C mesa checkout -q FETCH_HEAD
+
+      - name: Apply GL series
+        run: sh scripts/apply-patches.sh mesa gl
+
+      - name: Fetch pinned VK tree
+        run: |
+          git init jimvulkan
+          git -C jimvulkan remote add origin https://github.com/JimVulkan/mali-panvk.git
+          git -C jimvulkan fetch --depth 1 origin "$JV_PIN"
+          git -C jimvulkan checkout -q FETCH_HEAD
+
+      - name: Apply VK series
+        run: sh scripts/apply-patches.sh jimvulkan vk
+
+      - name: Script syntax
+        run: |
+          sh -n scripts/apply-patches.sh
+          sh -n scripts/gen-cross.sh
+          bash -n scripts/p33-build.sh
+          bash -n scripts/build-bench.sh
+
+  gates:
+    if: github.event_name == 'workflow_dispatch' && inputs.full_build == 'true'
+    runs-on: macos-15
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Gate A/B (M3c wiring)
+        run: |
+          echo "The macOS gates need the toolchain from docs/BUILD.md;" >&2
+          echo "their CI wiring lands with M3c." >&2
+          exit 1

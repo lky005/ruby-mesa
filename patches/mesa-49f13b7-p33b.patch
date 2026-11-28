@@ -1,0 +1,1340 @@
+--- a/meson.build
++++ b/meson.build
+@@ -211,6 +211,11 @@
+    ]
+ endif
+ 
++with_rubygpu_xnu = host_machine.system() == 'darwin' and meson.is_cross_build() and gallium_drivers.contains('panfrost')
++if with_rubygpu_xnu
++  pre_args += '-DHAVE_RUBYGPU_XNU'
++endif
++
+ with_amdgpu_virtio = amd_options.contains('virtio')
+ with_panfrost_vdrm = get_option('panfrost-virtio')
+ 
+@@ -258,7 +263,7 @@
+ endif
+ 
+ with_gallium = gallium_drivers.length() != 0
+-with_gallium_drm = system_has_kms_drm and [
++with_gallium_drm = (system_has_kms_drm or with_rubygpu_xnu) and [
+   with_gallium_asahi,
+   with_gallium_etnaviv,
+   with_gallium_freedreno,
+@@ -371,7 +376,7 @@
+ endif
+ 
+ with_dri = false
+-if with_gallium and (system_has_kms_drm or (with_gallium_zink and (freedreno_kmds.contains('kgsl') or host_machine.system() == 'darwin')))
++if with_gallium and (system_has_kms_drm or with_rubygpu_xnu or (with_gallium_zink and (freedreno_kmds.contains('kgsl') or host_machine.system() == 'darwin')))
+   _glx = get_option('glx')
+   _egl = get_option('egl')
+   if _glx == 'dri' or _egl.enabled() or (_glx == 'disabled' and _egl.allowed())
+@@ -816,6 +821,8 @@
+       'amdgpu' : _libdrm_checks['amdgpu']['enabled'].to_string('enabled', 'disabled'),
+     },
+   )
++elif with_rubygpu_xnu
++  dep_libdrm = declare_dependency()
+ else
+   # We should prevent libdrm from being available when the target doesn't have it to avoid transitive
+   # dependencies (such as vk-runtime) linking to it
+--- a/src/egl/drivers/dri2/platform_surfaceless.c
++++ b/src/egl/drivers/dri2/platform_surfaceless.c
+@@ -377,6 +377,34 @@
+    return true;
+ }
+ 
++#ifdef HAVE_RUBYGPU_XNU
++static bool
++surfaceless_probe_rubygpu(struct _egl_display *disp)
++{
++   struct dri2_egl_display *dri2_dpy = dri2_egl_display(disp);
++
++   dri2_dpy->fd_render_gpu = open("/dev/null", O_RDWR | O_CLOEXEC);
++   if (dri2_dpy->fd_render_gpu < 0)
++      return false;
++   dri2_dpy->fd_display_gpu = dri2_dpy->fd_render_gpu;
++   dri2_dpy->driver_name = strdup("panfrost");
++   if (!dri2_dpy->driver_name)
++      return false;
++   dri2_dpy->loader_funcs = &image_loader_funcs;
++
++   if (!dri2_create_screen(disp)) {
++      _eglLog(_EGL_WARNING, "DRI2: failed to create RubyGPU screen");
++      free(dri2_dpy->driver_name);
++      dri2_dpy->driver_name = NULL;
++      close(dri2_dpy->fd_render_gpu);
++      dri2_dpy->fd_render_gpu = -1;
++      dri2_dpy->fd_display_gpu = -1;
++      return false;
++   }
++   return true;
++}
++#endif
++
+ EGLBoolean
+ dri2_initialize_surfaceless(struct _egl_display *disp)
+ {
+@@ -387,8 +415,13 @@
+    /* When ForceSoftware is false, we try the HW driver.  When ForceSoftware
+     * is true, we try kms_swrast and swrast in order.
+     */
++#ifdef HAVE_RUBYGPU_XNU
++   driver_loaded = !disp->Options.ForceSoftware &&
++                   surfaceless_probe_rubygpu(disp);
++#else
+    driver_loaded = surfaceless_probe_device(disp, disp->Options.ForceSoftware,
+                                             disp->Options.Zink);
++#endif
+    if (!driver_loaded && disp->Options.ForceSoftware) {
+       _eglLog(_EGL_DEBUG, "Falling back to surfaceless swrast without DRM.");
+       driver_loaded = surfaceless_probe_device_sw(disp);
+--- a/src/egl/meson.build
++++ b/src/egl/meson.build
+@@ -88,6 +88,9 @@
+     'drivers/dri2/platform_device.c',
+     'drivers/dri2/platform_surfaceless.c',
+   )
++  if with_rubygpu_xnu
++    files_egl += files('../util/rubygpu_drm_stub.c')
++  endif
+ 
+   if with_platform_x11
+     files_egl += files('drivers/dri2/platform_x11.c')
+--- a/src/gallium/drivers/panfrost/meson.build
++++ b/src/gallium/drivers/panfrost/meson.build
+@@ -41,6 +41,9 @@
+   '-DGALLIUM_PANFROST',
+   '-Wno-pointer-arith'
+ ]
++if host_machine.system() == 'darwin' and meson.is_cross_build()
++  compile_args_panfrost += '-DHAVE_RUBYGPU_XNU'
++endif
+ 
+ panfrost_tracepoints = custom_target(
+   'panfrost_tracepoints.[ch]',
+@@ -71,6 +74,13 @@
+   idep_pan_packers,
+   idep_u_tracepoints,
+ ]
++
++panfrost_platform_deps = []
++if host_machine.system() == 'darwin' and meson.is_cross_build()
++  panfrost_platform_deps += dependency('IOKit', required : true)
++  panfrost_platform_deps += dependency('CoreFoundation', required : true)
++endif
++panfrost_deps += panfrost_platform_deps
+ 
+ panfrost_cpp_args = cpp.get_supported_arguments([
+   '-fno-exceptions',
+@@ -133,4 +143,5 @@
+ driver_panfrost = declare_dependency(
+   compile_args : compile_args_panfrost,
+   link_with : [libpanfrost, libpanfrostwinsys, libpanfrost_shared, libpanfrost_compiler, libpanfrost_decode, libpanfrost_lib],
++  dependencies : panfrost_platform_deps,
+ )
+--- a/src/gallium/drivers/panfrost/pan_device.c
++++ b/src/gallium/drivers/panfrost/pan_device.c
+@@ -100,8 +100,14 @@
+     */
+ 
+    if (dev->arch < 10) {
++      /* RubyGPU BOs are capped at 64 MB; 4 MB covers the single-frame gate. */
++#ifdef HAVE_RUBYGPU_XNU
++      dev->tiler_heap = panfrost_bo_create(
++         dev, 4 * 1024 * 1024, PAN_BO_INVISIBLE | PAN_BO_GROWABLE, "Tiler heap");
++#else
+       dev->tiler_heap = panfrost_bo_create(
+          dev, 128 * 1024 * 1024, PAN_BO_INVISIBLE | PAN_BO_GROWABLE, "Tiler heap");
++#endif
+       if (!dev->tiler_heap)
+          goto err_free_kmod_dev;
+    }
+--- a/src/gallium/drivers/panfrost/pan_screen.c
++++ b/src/gallium/drivers/panfrost/pan_screen.c
+@@ -1161,6 +1161,7 @@
+          pan_get_nir_shader_compiler_options(dev->arch, i, false);
+ 
+    switch (dev->arch) {
++#ifndef HAVE_RUBYGPU_XNU
+    case 4:
+       panfrost_cmdstream_screen_init_v4(screen);
+       break;
+@@ -1173,9 +1174,17 @@
+    case 7:
+       panfrost_cmdstream_screen_init_v7(screen);
+       break;
++#endif
+    case 9:
+       panfrost_cmdstream_screen_init_v9(screen);
+       break;
++#ifdef HAVE_RUBYGPU_XNU
++   default:
++      debug_printf("panfrost: RubyGPU requires architecture major 9, got %d",
++                   dev->arch);
++      panfrost_destroy_screen(&(screen->base));
++      return NULL;
++#else
+    case 10:
+       panfrost_cmdstream_screen_init_v10(screen);
+       break;
+@@ -1195,6 +1204,7 @@
+       debug_printf("panfrost: Unhandled architecture major %d", dev->arch);
+       panfrost_destroy_screen(&(screen->base));
+       return NULL;
++#endif
+    }
+ 
+ #ifdef HAVE_PERFETTO
+--- a/src/gallium/targets/dri/meson.build
++++ b/src/gallium/targets/dri/meson.build
+@@ -39,9 +39,14 @@
+   libgallium_name = 'gallium-@0@'.format(meson.project_version())
+ endif
+ 
++gallium_dri_sources = files('dri_target.c')
++if with_rubygpu_xnu
++  gallium_dri_sources += files('../../../util/rubygpu_drm_stub.c')
++endif
++
+ libgallium_dri = shared_library(
+   libgallium_name,
+-  files('dri_target.c'),
++  gallium_dri_sources,
+   include_directories : [
+     inc_include, inc_src, inc_mesa, inc_gallium, inc_gallium_aux, inc_util, inc_gallium_drivers,
+     inc_gallium_winsys, include_directories('../../frontends/dri'),
+--- a/src/mesa/glapi/es2api/meson.build
++++ b/src/mesa/glapi/es2api/meson.build
+@@ -62,9 +62,14 @@
+   command : gen_vs_module_defs_normal_command,
+ )
+ 
++gles2_sources = ['libgles2_public.c', es2_glapi_mapi_tmp_h]
++if with_rubygpu_xnu
++  gles2_sources += files('../../../util/rubygpu_drm_stub.c')
++endif
++
+ libgles2 = shared_library(
+   'GLESv2' + get_option('gles-lib-suffix'),
+-  ['libgles2_public.c', es2_glapi_mapi_tmp_h],
++  gles2_sources,
+   vs_module_defs : gles2_def,
+   c_args : [
+     c_msvc_compat_args,
+--- a/src/panfrost/lib/kmod/meson.build
++++ b/src/panfrost/lib/kmod/meson.build
+@@ -5,11 +5,17 @@
+ libpankmod_lib_link_with = []
+ libpankmod_lib_inc = []
+ libpankmod_lib_code = ['pan_kmod.c']
++libpankmod_platform_deps = []
+ if host_machine.system() != 'darwin'
+   libpankmod_lib_code += [
+     'panfrost_kmod.c',
+     'panthor_kmod.c',
+   ]
++elif meson.is_cross_build()
++  libpankmod_lib_code += ['xnu_kmod.c']
++  libpankmod_lib_args += '-DHAVE_RUBYGPU_XNU'
++  libpankmod_platform_deps += dependency('IOKit', required : true)
++  libpankmod_platform_deps += dependency('CoreFoundation', required : true)
+ else
+   libpankmod_lib_code += ['stub_backends.c']
+ endif
+@@ -28,12 +34,12 @@
+   include_directories : [inc_include, inc_src, inc_panfrost, libpankmod_lib_inc],
+   c_args : libpankmod_lib_args,
+   gnu_symbol_visibility : 'hidden',
+-  dependencies: [dep_libdrm, idep_mesautil, idep_pan_packers, libpanfrost_model_dep],
++  dependencies: [dep_libdrm, idep_mesautil, idep_pan_packers, libpanfrost_model_dep] + libpankmod_platform_deps,
+   build_by_default : false,
+   link_with: libpankmod_lib_link_with
+ )
+ 
+ libpankmod_dep = declare_dependency(
+   include_directories: [inc_include, libpankmod_lib_inc],
+-  dependencies: [dep_libdrm],
++  dependencies: [dep_libdrm] + libpankmod_platform_deps,
+ )
+--- /dev/null
++++ b/src/panfrost/lib/kmod/xnu_kmod.c
+@@ -0,0 +1,572 @@
++/* SPDX-License-Identifier: MIT */
++#include <errno.h>
++#include <inttypes.h>
++#include <stdbool.h>
++#include <stdint.h>
++#include <string.h>
++#include <sys/mman.h>
++
++#include <IOKit/IOKitLib.h>
++
++#include "util/macros.h"
++#include "drm-uapi/panfrost_drm.h"
++#include "pan_kmod_backend.h"
++#include "panfrost_kmod.h"
++#include "RubyGPUUserAPI.h"
++
++extern const struct pan_kmod_ops panfrost_kmod_ops;
++
++#define RUBYGPU_GPU_ID 0x92041010ULL
++#define RUBYGPU_SHADER_PRESENT 0x00050005ULL
++#define RUBYGPU_TILER_FEATURES 0x00000809U
++#define RUBYGPU_MEM_FEATURES 0x00000101U
++#define RUBYGPU_L2_FEATURES 0x07120206U
++#define RUBYGPU_VA_BITS 36U
++
++struct xnu_kmod_dev {
++   struct pan_kmod_dev base;
++   io_connect_t conn;
++   struct xnu_kmod_bo *bos;
++   struct xnu_kmod_vm *vm;
++};
++
++struct xnu_kmod_bo {
++   struct pan_kmod_bo base;
++   struct xnu_kmod_bo *next;
++};
++
++struct xnu_kmod_vm {
++   struct pan_kmod_vm base;
++   uint64_t va_start;
++   uint64_t va_end;
++   uint64_t next_va;
++};
++
++static kern_return_t
++xnu_call(io_connect_t conn, uint32_t sel, const void *in, size_t in_size,
++         void *out, size_t *out_size)
++{
++   return IOConnectCallStructMethod(conn, sel, in, in_size, out, out_size);
++}
++
++static int
++xnu_get_param(io_connect_t conn, uint32_t param, uint64_t *value)
++{
++   struct ruby_gpu_get_param_req req = {.param = param};
++   struct ruby_gpu_get_param_rep rep = {0};
++   size_t out_size = sizeof(rep);
++   kern_return_t kr = xnu_call(conn, kRubyGPUMethodGetParam, &req,
++                               sizeof(req), &rep, &out_size);
++
++   if (kr != KERN_SUCCESS || out_size != sizeof(rep))
++      return -1;
++   *value = rep.value;
++   return 0;
++}
++
++static int
++xnu_sync_create(struct util_sync_provider *p, uint32_t flags, uint32_t *handle)
++{
++   *handle = 1;
++   return 0;
++}
++
++static int
++xnu_sync_noop(struct util_sync_provider *p, uint32_t handle)
++{
++   return 0;
++}
++
++static int
++xnu_sync_wait(struct util_sync_provider *p, uint32_t *handles,
++              unsigned num_handles, int64_t timeout_nsec, unsigned flags,
++              uint32_t *first_signaled)
++{
++   if (first_signaled && num_handles)
++      *first_signaled = handles[0];
++   return 0;
++}
++
++static int
++xnu_sync_reset(struct util_sync_provider *p, const uint32_t *handles,
++               uint32_t handle_count)
++{
++   return 0;
++}
++
++static int
++xnu_sync_signal(struct util_sync_provider *p, const uint32_t *handles,
++                uint32_t handle_count)
++{
++   return 0;
++}
++
++static int
++xnu_sync_timeline_signal(struct util_sync_provider *p, const uint32_t *handles,
++                         uint64_t *points, uint32_t handle_count)
++{
++   return 0;
++}
++
++static int
++xnu_sync_timeline_wait(struct util_sync_provider *p, uint32_t *handles,
++                       uint64_t *points, unsigned num_handles,
++                       int64_t timeout_nsec, unsigned flags,
++                       uint32_t *first_signaled)
++{
++   return xnu_sync_wait(p, handles, num_handles, timeout_nsec, flags,
++                        first_signaled);
++}
++
++static int
++xnu_sync_query(struct util_sync_provider *p, uint32_t *handles, uint64_t *points,
++               uint32_t handle_count, uint32_t flags)
++{
++   return 0;
++}
++
++static int
++xnu_sync_transfer(struct util_sync_provider *p, uint32_t dst_handle,
++                  uint64_t dst_point, uint32_t src_handle, uint64_t src_point,
++                  uint32_t flags)
++{
++   return 0;
++}
++
++static int
++xnu_sync_handle_to_fd(struct util_sync_provider *p, uint32_t handle,
++                      int *out_obj_fd)
++{
++   return -1;
++}
++
++static int
++xnu_sync_fd_to_handle(struct util_sync_provider *p, int obj_fd,
++                      uint32_t *handle)
++{
++   return -1;
++}
++
++static int
++xnu_sync_import_file(struct util_sync_provider *p, uint32_t handle,
++                     int sync_file_fd)
++{
++   return -1;
++}
++
++static int
++xnu_sync_export_file(struct util_sync_provider *p, uint32_t handle,
++                     int *out_sync_file_fd)
++{
++   return -1;
++}
++
++static void
++xnu_sync_finalize(struct util_sync_provider *p)
++{
++}
++
++static struct util_sync_provider *
++xnu_sync_clone(struct util_sync_provider *p)
++{
++   return p;
++}
++
++/* RubyGPU Submit is synchronous, so all fence objects are already complete. */
++static struct util_sync_provider xnu_sync_provider = {
++   .create = xnu_sync_create,
++   .destroy = xnu_sync_noop,
++   .handle_to_fd = xnu_sync_handle_to_fd,
++   .fd_to_handle = xnu_sync_fd_to_handle,
++   .import_sync_file = xnu_sync_import_file,
++   .export_sync_file = xnu_sync_export_file,
++   .wait = xnu_sync_wait,
++   .reset = xnu_sync_reset,
++   .signal = xnu_sync_signal,
++   .timeline_signal = xnu_sync_timeline_signal,
++   .timeline_wait = xnu_sync_timeline_wait,
++   .query = xnu_sync_query,
++   .transfer = xnu_sync_transfer,
++   .finalize = xnu_sync_finalize,
++   .clone = xnu_sync_clone,
++};
++
++static struct pan_kmod_dev *
++xnu_kmod_dev_create(int fd, uint32_t flags,
++                    const struct pan_kmod_allocator *allocator)
++{
++   struct xnu_kmod_dev *dev = pan_kmod_alloc(allocator, sizeof(*dev));
++   if (!dev)
++      return NULL;
++
++   io_service_t svc = IOServiceGetMatchingService(kIOMainPortDefault,
++                                                  IOServiceMatching("RubyGPU"));
++   if (svc == IO_OBJECT_NULL) {
++      mesa_loge("RubyGPU service not found");
++      pan_kmod_free(allocator, dev);
++      return NULL;
++   }
++
++   kern_return_t kr = IOServiceOpen(svc, mach_task_self(), 0, &dev->conn);
++   IOObjectRelease(svc);
++   if (kr != KERN_SUCCESS) {
++      mesa_loge("IOServiceOpen(RubyGPU) failed: 0x%x", kr);
++      pan_kmod_free(allocator, dev);
++      return NULL;
++   }
++
++   uint64_t version = 0, powered = 0, va_start = 0, va_range = 0;
++   if (xnu_get_param(dev->conn, kRubyGPUParamVersion, &version) ||
++       xnu_get_param(dev->conn, kRubyGPUParamPowered, &powered) ||
++       xnu_get_param(dev->conn, kRubyGPUParamVAStart, &va_start) ||
++       xnu_get_param(dev->conn, kRubyGPUParamVARange, &va_range) ||
++       version != RUBYGPU_UC_VERSION || !powered) {
++      mesa_loge("RubyGPU UAPI unavailable (version=%" PRIu64
++                " powered=%" PRIu64 ")", version, powered);
++      IOServiceClose(dev->conn);
++      pan_kmod_free(allocator, dev);
++      return NULL;
++   }
++
++   const struct pan_kmod_driver drv_info = {.version = {1, 0}};
++   if (pan_kmod_dev_init(&dev->base, fd, flags & ~PAN_KMOD_DEV_FLAG_OWNS_FD,
++                         &drv_info, allocator, &panfrost_kmod_ops,
++                         &xnu_sync_provider)) {
++      IOServiceClose(dev->conn);
++      pan_kmod_free(allocator, dev);
++      return NULL;
++   }
++
++   struct pan_kmod_dev_props *props = &dev->base.props;
++   props->gpu_id = RUBYGPU_GPU_ID;
++   props->shader_present = RUBYGPU_SHADER_PRESENT;
++   props->tiler_features = RUBYGPU_TILER_FEATURES;
++   props->mem_features = RUBYGPU_MEM_FEATURES;
++   props->l2_features = RUBYGPU_L2_FEATURES;
++   props->mmu_features = RUBYGPU_VA_BITS;
++   props->max_threads_per_core = 512;
++   props->max_tasks_per_core = 1;
++   props->max_threads_per_wg = 512;
++   props->num_registers_per_core = 512 * 32;
++   props->max_tls_instance_per_core = 512;
++   props->allowed_group_priorities_mask = PAN_KMOD_GROUP_ALLOW_PRIORITY_MEDIUM;
++   props->supported_bo_flags = PAN_KMOD_BO_FLAG_EXECUTABLE |
++                               PAN_KMOD_BO_FLAG_NO_MMAP |
++                               PAN_KMOD_BO_FLAG_WB_MMAP;
++   props->pgsize_bitmap = PAN_PGSIZE_4K;
++   props->is_io_coherent = false;
++
++   mesa_logi("RubyGPU UAPI v%" PRIu64 " VA=0x%" PRIx64 "+0x%" PRIx64,
++             version, va_start, va_range);
++   return &dev->base;
++}
++
++static void
++xnu_kmod_dev_destroy(struct pan_kmod_dev *dev)
++{
++   struct xnu_kmod_dev *xnu_dev = container_of(dev, struct xnu_kmod_dev, base);
++
++   IOServiceClose(xnu_dev->conn);
++   pan_kmod_dev_cleanup(dev);
++   pan_kmod_dev_free(dev, xnu_dev);
++}
++
++static struct pan_kmod_va_range
++xnu_kmod_dev_query_user_va_range(const struct pan_kmod_dev *dev)
++{
++   struct xnu_kmod_dev *xnu_dev = container_of(dev, struct xnu_kmod_dev, base);
++   uint64_t start = 0, range = 0;
++
++   if (xnu_get_param(xnu_dev->conn, kRubyGPUParamVAStart, &start) ||
++       xnu_get_param(xnu_dev->conn, kRubyGPUParamVARange, &range))
++      return (struct pan_kmod_va_range){0};
++
++   return (struct pan_kmod_va_range){.start = start, .size = range};
++}
++
++static struct pan_kmod_bo *
++xnu_kmod_bo_alloc(struct pan_kmod_dev *dev, struct pan_kmod_vm *exclusive_vm,
++                  uint64_t size, uint32_t flags)
++{
++   struct xnu_kmod_dev *xnu_dev = container_of(dev, struct xnu_kmod_dev, base);
++   struct xnu_kmod_bo *bo = pan_kmod_dev_alloc(dev, sizeof(*bo));
++   if (!bo)
++      return NULL;
++
++   size = ALIGN_POT(size, 4096);
++   if (!size || size > RUBYGPU_MAX_BO_SIZE) {
++      mesa_loge("RubyGPU BO size %" PRIu64 " is unsupported", size);
++      pan_kmod_dev_free(dev, bo);
++      return NULL;
++   }
++
++   struct ruby_gpu_bo_create_req req = {
++      .size = size,
++      .flags = 0,
++   };
++   struct ruby_gpu_bo_create_rep rep = {0};
++   size_t out_size = sizeof(rep);
++   kern_return_t kr = xnu_call(xnu_dev->conn, kRubyGPUMethodBOCreate, &req,
++                               sizeof(req), &rep, &out_size);
++   if (kr != KERN_SUCCESS || rep.status != RUBYGPU_OK ||
++       out_size != sizeof(rep)) {
++      mesa_loge("RubyGPU BOCreate(size=%" PRIu64 ") failed: kr=0x%x status=%u",
++                size, kr, rep.status);
++      pan_kmod_dev_free(dev, bo);
++      return NULL;
++   }
++
++   pan_kmod_bo_init(&bo->base, dev, exclusive_vm, size, flags, rep.handle);
++   bo->next = xnu_dev->bos;
++   xnu_dev->bos = bo;
++   return &bo->base;
++}
++
++static void
++xnu_kmod_bo_free(struct pan_kmod_bo *bo)
++{
++   struct xnu_kmod_dev *xnu_dev = container_of(bo->dev, struct xnu_kmod_dev, base);
++   struct xnu_kmod_bo *xnu_bo = container_of(bo, struct xnu_kmod_bo, base);
++   struct xnu_kmod_bo **slot = &xnu_dev->bos;
++   struct ruby_gpu_bo_release_req req = {.handle = bo->handle};
++
++   while (*slot && *slot != xnu_bo)
++      slot = &(*slot)->next;
++   if (*slot)
++      *slot = xnu_bo->next;
++
++   pan_kmod_bo_cleanup(bo);
++   (void)xnu_call(xnu_dev->conn, kRubyGPUMethodBORelease, &req, sizeof(req),
++                  NULL, NULL);
++   pan_kmod_dev_free(bo->dev, xnu_bo);
++}
++
++static void *
++xnu_kmod_bo_mmap(struct pan_kmod_bo *bo, int prot, int flags, void *host_addr)
++{
++   struct xnu_kmod_dev *xnu_dev = container_of(bo->dev, struct xnu_kmod_dev, base);
++   mach_vm_address_t addr = 0;
++   mach_vm_size_t size = 0;
++   kern_return_t kr = IOConnectMapMemory64(xnu_dev->conn, bo->handle,
++                                           mach_task_self(), &addr, &size,
++                                           kIOMapAnywhere);
++
++   if (kr != KERN_SUCCESS || size < bo->size) {
++      mesa_loge("RubyGPU map(handle=%u) failed: kr=0x%x size=%llu",
++                bo->handle, kr, (unsigned long long)size);
++      errno = ENOMEM;
++      return MAP_FAILED;
++   }
++   return (void *)(uintptr_t)addr;
++}
++
++static int
++xnu_kmod_flush_bo_map_syncs(struct pan_kmod_dev *dev)
++{
++   struct xnu_kmod_dev *xnu_dev = container_of(dev, struct xnu_kmod_dev, base);
++   int ret = 0;
++
++   util_dynarray_foreach(&dev->pending_bo_syncs.array,
++                         struct pan_kmod_deferred_bo_sync, sync) {
++      struct ruby_gpu_bo_sync_req req = {
++         .handle = sync->bo->handle,
++         .dir = sync->type == PAN_KMOD_BO_SYNC_CPU_CACHE_FLUSH
++                   ? kRubyGPUSyncOut
++                   : kRubyGPUSyncInOut,
++         .offset = sync->start,
++         .size = sync->size,
++      };
++      if (xnu_call(xnu_dev->conn, kRubyGPUMethodBOSync, &req, sizeof(req),
++                   NULL, NULL) != KERN_SUCCESS)
++         ret = -1;
++   }
++   return ret;
++}
++
++static bool
++xnu_kmod_bo_wait(struct pan_kmod_bo *bo, int64_t timeout_ns, bool read_only)
++{
++   return true;
++}
++
++static struct pan_kmod_vm *
++xnu_kmod_vm_create(struct pan_kmod_dev *dev, uint32_t flags, uint64_t va_start,
++                   uint64_t va_range)
++{
++   struct xnu_kmod_dev *xnu_dev = container_of(dev, struct xnu_kmod_dev, base);
++   struct xnu_kmod_vm *vm = pan_kmod_dev_alloc(dev, sizeof(*vm));
++   if (!vm)
++      return NULL;
++
++   if (!(flags & PAN_KMOD_VM_FLAG_AUTO_VA) || !va_range || xnu_dev->vm) {
++      mesa_loge("RubyGPU requires one AUTO_VA VM");
++      pan_kmod_dev_free(dev, vm);
++      return NULL;
++   }
++
++   struct ruby_gpu_vm_create_req req = {
++      .va_start = va_start,
++      .va_size = va_range,
++   };
++   struct ruby_gpu_vm_create_rep rep = {0};
++   size_t out_size = sizeof(rep);
++   kern_return_t kr = xnu_call(xnu_dev->conn, kRubyGPUMethodVMCreate, &req,
++                               sizeof(req), &rep, &out_size);
++   if (kr != KERN_SUCCESS || rep.status != RUBYGPU_OK ||
++       out_size != sizeof(rep)) {
++      mesa_loge("RubyGPU VMCreate failed: kr=0x%x status=%u", kr, rep.status);
++      pan_kmod_dev_free(dev, vm);
++      return NULL;
++   }
++
++   pan_kmod_vm_init(&vm->base, dev, rep.handle, flags);
++   vm->va_start = va_start;
++   vm->va_end = va_start + va_range;
++   vm->next_va = va_start;
++   xnu_dev->vm = vm;
++   return &vm->base;
++}
++
++static void
++xnu_kmod_vm_destroy(struct pan_kmod_vm *vm)
++{
++   struct xnu_kmod_dev *xnu_dev = container_of(vm->dev, struct xnu_kmod_dev, base);
++   struct ruby_gpu_vm_destroy_req req = {.handle = vm->handle};
++
++   (void)xnu_call(xnu_dev->conn, kRubyGPUMethodVMDestroy, &req, sizeof(req),
++                  NULL, NULL);
++   xnu_dev->vm = NULL;
++   pan_kmod_vm_cleanup(vm);
++   pan_kmod_dev_free(vm->dev, container_of(vm, struct xnu_kmod_vm, base));
++}
++
++static int
++xnu_kmod_vm_bind(struct pan_kmod_vm *vm, enum pan_kmod_vm_op_mode mode,
++                 struct pan_kmod_vm_op *ops, uint32_t op_count)
++{
++   struct xnu_kmod_vm *xnu_vm = container_of(vm, struct xnu_kmod_vm, base);
++   struct xnu_kmod_dev *xnu_dev = container_of(vm->dev, struct xnu_kmod_dev, base);
++
++   if (mode == PAN_KMOD_VM_OP_MODE_ASYNC) {
++      mesa_loge("RubyGPU does not support asynchronous VM binds");
++      return -1;
++   }
++
++   for (uint32_t i = 0; i < op_count; i++) {
++      struct pan_kmod_vm_op *op = &ops[i];
++      if (op->type == PAN_KMOD_VM_OP_TYPE_SYNC_ONLY)
++         continue;
++
++      if (op->type == PAN_KMOD_VM_OP_TYPE_MAP) {
++         if (op->va.start == PAN_KMOD_VM_MAP_AUTO_VA) {
++            uint64_t aligned = ALIGN_POT(op->va.size, 4096);
++            if (!aligned || aligned > xnu_vm->va_end - xnu_vm->next_va) {
++               mesa_loge("RubyGPU VA allocator exhausted");
++               return -1;
++            }
++            op->va.start = xnu_vm->next_va;
++            xnu_vm->next_va += aligned;
++         }
++
++         if (op->flags & PAN_KMOD_VM_OP_OP_MAP_SPARSE)
++            continue;
++         if (!op->map.bo || op->map.bo_offset < 0 ||
++             (uint64_t)op->map.bo_offset + op->va.size > op->map.bo->size) {
++            mesa_loge("RubyGPU invalid MAP operation");
++            return -1;
++         }
++
++         struct ruby_gpu_vm_bind_req req = {
++            .vm = vm->handle,
++            .bo = op->map.bo->handle,
++            .va = op->va.start,
++            .bo_offset = (uint64_t)op->map.bo_offset,
++            .size = op->va.size,
++         };
++         if (xnu_call(xnu_dev->conn, kRubyGPUMethodVMBind, &req, sizeof(req),
++                      NULL, NULL) != KERN_SUCCESS)
++            return -1;
++      } else if (op->type == PAN_KMOD_VM_OP_TYPE_UNMAP) {
++         struct ruby_gpu_vm_unbind_req req = {
++            .vm = vm->handle,
++            .va = op->va.start,
++            .size = op->va.size,
++         };
++         if (xnu_call(xnu_dev->conn, kRubyGPUMethodVMUnbind, &req, sizeof(req),
++                      NULL, NULL) != KERN_SUCCESS)
++            return -1;
++      } else {
++         return -1;
++      }
++   }
++   return 0;
++}
++
++static int
++xnu_sync_all_bos(struct xnu_kmod_dev *dev)
++{
++   for (struct xnu_kmod_bo *bo = dev->bos; bo; bo = bo->next) {
++      struct ruby_gpu_bo_sync_req req = {
++         .handle = bo->base.handle,
++         .dir = kRubyGPUSyncInOut,
++         .offset = 0,
++         .size = bo->base.size,
++      };
++      if (xnu_call(dev->conn, kRubyGPUMethodBOSync, &req, sizeof(req),
++                   NULL, NULL) != KERN_SUCCESS)
++         return -1;
++   }
++   return 0;
++}
++
++int
++panfrost_kmod_submit(struct pan_kmod_dev *pan_kdev,
++                     struct drm_panfrost_submit *submit)
++{
++   struct xnu_kmod_dev *dev = container_of(pan_kdev, struct xnu_kmod_dev, base);
++   if (!dev->vm || !submit || !submit->jc) {
++      errno = EINVAL;
++      return -1;
++   }
++
++   if (xnu_sync_all_bos(dev)) {
++      errno = EIO;
++      return -1;
++   }
++
++   struct ruby_gpu_submit_req req = {
++      .vm = dev->vm->base.handle,
++      .job_va = submit->jc,
++      .timeout_ms = RUBYGPU_JOB_TIMEOUT_MS,
++   };
++   struct ruby_gpu_submit_rep rep = {0};
++   size_t out_size = sizeof(rep);
++   kern_return_t kr = xnu_call(dev->conn, kRubyGPUMethodSubmit, &req,
++                               sizeof(req), &rep, &out_size);
++   int ret = (kr == KERN_SUCCESS && rep.status == RUBYGPU_OK) ? 0 : -1;
++
++   mesa_logi("RubyGPU submit jc=0x%" PRIx64 " kr=0x%x status=%u hits=%u "
++             "spur=%u raw=0x%x", submit->jc, kr, rep.status, rep.hits,
++             rep.spur, rep.raw);
++   if (xnu_sync_all_bos(dev))
++      ret = -1;
++   if (ret)
++      errno = EIO;
++   return ret;
++}
++
++const struct pan_kmod_ops panfrost_kmod_ops = {
++   .dev_create = xnu_kmod_dev_create,
++   .dev_destroy = xnu_kmod_dev_destroy,
++   .dev_query_user_va_range = xnu_kmod_dev_query_user_va_range,
++   .bo_alloc = xnu_kmod_bo_alloc,
++   .bo_free = xnu_kmod_bo_free,
++   .bo_mmap = xnu_kmod_bo_mmap,
++   .flush_bo_map_syncs = xnu_kmod_flush_bo_map_syncs,
++   .bo_wait = xnu_kmod_bo_wait,
++   .vm_create = xnu_kmod_vm_create,
++   .vm_destroy = xnu_kmod_vm_destroy,
++   .vm_bind = xnu_kmod_vm_bind,
++};
++
++const struct pan_kmod_ops panthor_kmod_ops = {0};
+--- /dev/null
++++ b/src/panfrost/lib/kmod/RubyGPUUserAPI.h
+@@ -0,0 +1,139 @@
++#ifndef _RUBYGPU_USERAPI_H
++#define _RUBYGPU_USERAPI_H
++
++/*
++ * RubyGPU user client ABI (P3.2). Plain C types so the same header
++ * compiles in the XNU kernel and in the iOS test program.
++ */
++
++#define RUBYGPU_UC_VERSION     1u
++#define RUBYGPU_MAX_BO_SIZE    (64ull << 20)
++#define RUBYGPU_JOB_TIMEOUT_MS 1000u
++
++enum {
++	RUBYGPU_OK = 0,
++	RUBYGPU_E_ARG = 1,
++	RUBYGPU_E_NORES = 2,
++	RUBYGPU_E_NOPWR = 3,
++	RUBYGPU_E_TIMEOUT = 4,
++	RUBYGPU_E_NOENT = 5,
++	RUBYGPU_E_BUSY = 6,
++	RUBYGPU_E_IO = 7,
++};
++
++enum {
++	kRubyGPUMethodGetParam = 0,
++	kRubyGPUMethodBOCreate = 1,
++	kRubyGPUMethodBORelease = 2,
++	kRubyGPUMethodBOSync = 3,
++	kRubyGPUMethodVMCreate = 4,
++	kRubyGPUMethodVMDestroy = 5,
++	kRubyGPUMethodVMBind = 6,
++	kRubyGPUMethodVMUnbind = 7,
++	kRubyGPUMethodSubmit = 8,
++	kRubyGPUMethodCount
++};
++
++enum {
++	kRubyGPUParamVAStart = 0,
++	kRubyGPUParamVARange = 1,
++	kRubyGPUParamPowered = 2,
++	kRubyGPUParamIRQIntID = 3,
++	kRubyGPUParamVersion = 4,
++};
++
++enum {
++	kRubyGPUBOFlagLow4G = 1u << 0,
++};
++
++enum {
++	kRubyGPUSyncOut = 0,
++	kRubyGPUSyncIn = 1,
++	kRubyGPUSyncInOut = 2,
++};
++
++struct ruby_gpu_get_param_req {
++	unsigned int param;
++	unsigned int reserved;
++};
++
++struct ruby_gpu_get_param_rep {
++	unsigned long long value;
++};
++
++struct ruby_gpu_bo_create_req {
++	unsigned long long size;
++	unsigned int flags;
++	unsigned int reserved;
++};
++
++struct ruby_gpu_bo_create_rep {
++	unsigned int handle;
++	unsigned int status;
++	unsigned long long phys;
++};
++
++struct ruby_gpu_bo_release_req {
++	unsigned int handle;
++	unsigned int reserved;
++};
++
++struct ruby_gpu_bo_sync_req {
++	unsigned int handle;
++	unsigned int dir;
++	unsigned long long offset;
++	unsigned long long size;
++};
++
++struct ruby_gpu_vm_create_req {
++	unsigned long long va_start;
++	unsigned long long va_size;
++	unsigned int flags;
++	unsigned int reserved;
++};
++
++struct ruby_gpu_vm_create_rep {
++	unsigned int handle;
++	unsigned int status;
++};
++
++struct ruby_gpu_vm_destroy_req {
++	unsigned int handle;
++	unsigned int reserved;
++};
++
++struct ruby_gpu_vm_bind_req {
++	unsigned int vm;
++	unsigned int bo;
++	unsigned long long va;
++	unsigned long long bo_offset;
++	unsigned long long size;
++};
++
++struct ruby_gpu_vm_unbind_req {
++	unsigned int vm;
++	unsigned int reserved;
++	unsigned long long va;
++	unsigned long long size;
++};
++
++struct ruby_gpu_submit_req {
++	unsigned int vm;
++	unsigned int flags;
++	unsigned long long job_va;
++	unsigned int timeout_ms;
++	unsigned int reserved;
++};
++
++struct ruby_gpu_submit_rep {
++	unsigned int status;
++	unsigned int hits;
++	unsigned int spur;
++	unsigned int raw;
++	unsigned int jstat;
++	unsigned int js;
++	unsigned int girq;
++	unsigned int mirq;
++};
++
++#endif /* _RUBYGPU_USERAPI_H */
+--- /dev/null
++++ b/src/util/rubygpu_drm_stub.c
+@@ -0,0 +1,360 @@
++/* RubyGPU has no DRM runtime; these symbols only close the iOS link. */
++#include <stdint.h>
++#include <stddef.h>
++#include <xf86drm.h>
++#include <sys/eventfd.h>
++
++drmVersionPtr
++drmGetVersion(int fd)
++{
++   (void)fd;
++   return NULL;
++}
++
++void
++drmFreeVersion(drmVersionPtr version)
++{
++   (void)version;
++}
++
++int
++drmSyncobjWait(int fd, uint32_t *handles, unsigned num_handles,
++               int64_t timeout_nsec, unsigned flags, uint32_t *first_signaled)
++{
++   (void)fd;
++   (void)handles;
++   (void)num_handles;
++   (void)timeout_nsec;
++   (void)flags;
++   if (first_signaled && num_handles)
++      *first_signaled = handles[0];
++   return 0;
++}
++
++int
++drmPrimeFDToHandle(int fd, int prime_fd, uint32_t *handle)
++{
++   (void)fd;
++   (void)prime_fd;
++   if (handle)
++      *handle = 0;
++   return -1;
++}
++
++int
++eventfd(unsigned int initval, int flags)
++{
++   (void)initval;
++   (void)flags;
++   return -1;
++}
++
++int
++drmIoctl(int fd, unsigned long request, void *arg)
++{
++   (void)fd;
++   (void)request;
++   (void)arg;
++   return -1;
++}
++
++int
++drmCommandWriteRead(int fd, unsigned long request, void *arg, unsigned long size)
++{
++   (void)fd;
++   (void)request;
++   (void)arg;
++   (void)size;
++   return -1;
++}
++
++int
++drmGetDevices2(uint32_t flags, drmDevicePtr devices[], int max_devices)
++{
++   (void)flags;
++   (void)devices;
++   (void)max_devices;
++   return 0;
++}
++
++int
++drmGetDevices(drmDevicePtr devices[], int max_devices)
++{
++   (void)devices;
++   (void)max_devices;
++   return 0;
++}
++
++void
++drmFreeDevices(drmDevicePtr devices[], int count)
++{
++   (void)devices;
++   (void)count;
++}
++
++int
++drmGetDevice2(int fd, uint32_t flags, drmDevicePtr *device)
++{
++   (void)fd;
++   (void)flags;
++   if (device)
++      *device = NULL;
++   return -1;
++}
++
++int
++drmGetDevice(int fd, drmDevicePtr *device)
++{
++   return drmGetDevice2(fd, 0, device);
++}
++
++void
++drmFreeDevice(drmDevicePtr *device)
++{
++   if (device)
++      *device = NULL;
++}
++
++int
++drmDevicesEqual(drmDevicePtr a, drmDevicePtr b)
++{
++   return a == b;
++}
++
++int
++drmGetDeviceFromDevId(dev_t dev_id, uint32_t flags, drmDevicePtr *device)
++{
++   (void)dev_id;
++   (void)flags;
++   if (device)
++      *device = NULL;
++   return -1;
++}
++
++int
++drmGetNodeTypeFromFd(int fd)
++{
++   (void)fd;
++   return -1;
++}
++
++char *
++drmGetDeviceNameFromFd(int fd)
++{
++   (void)fd;
++   return NULL;
++}
++
++char *
++drmGetDeviceNameFromFd2(int fd)
++{
++   (void)fd;
++   return NULL;
++}
++
++char *
++drmGetPrimaryDeviceNameFromFd(int fd)
++{
++   (void)fd;
++   return NULL;
++}
++
++char *
++drmGetRenderDeviceNameFromFd(int fd)
++{
++   (void)fd;
++   return NULL;
++}
++
++int
++drmPrimeHandleToFD(int fd, uint32_t handle, uint32_t flags, int *prime_fd)
++{
++   (void)fd;
++   (void)handle;
++   (void)flags;
++   (void)prime_fd;
++   return -1;
++}
++
++int
++drmCloseBufferHandle(int fd, uint32_t handle)
++{
++   (void)fd;
++   (void)handle;
++   return -1;
++}
++
++int
++drmHandleEvent(int fd, drmEventContextPtr context)
++{
++   (void)fd;
++   (void)context;
++   return -1;
++}
++
++char *
++drmGetFormatModifierVendor(uint64_t modifier)
++{
++   (void)modifier;
++   return NULL;
++}
++
++char *
++drmGetFormatModifierName(uint64_t modifier)
++{
++   (void)modifier;
++   return NULL;
++}
++
++char *
++drmGetFormatName(uint32_t format)
++{
++   (void)format;
++   return NULL;
++}
++
++int
++drmSyncobjCreate(int fd, uint32_t flags, uint32_t *handle)
++{
++   (void)fd;
++   (void)flags;
++   (void)handle;
++   return -1;
++}
++
++int
++drmSyncobjDestroy(int fd, uint32_t handle)
++{
++   (void)fd;
++   (void)handle;
++   return -1;
++}
++
++int
++drmSyncobjHandleToFD(int fd, uint32_t handle, int *obj_fd)
++{
++   (void)fd;
++   (void)handle;
++   (void)obj_fd;
++   return -1;
++}
++
++int
++drmSyncobjFDToHandle(int fd, int obj_fd, uint32_t *handle)
++{
++   (void)fd;
++   (void)obj_fd;
++   (void)handle;
++   return -1;
++}
++
++int
++drmSyncobjImportSyncFile(int fd, uint32_t handle, int sync_file_fd)
++{
++   (void)fd;
++   (void)handle;
++   (void)sync_file_fd;
++   return -1;
++}
++
++int
++drmSyncobjExportSyncFile(int fd, uint32_t handle, int *sync_file_fd)
++{
++   (void)fd;
++   (void)handle;
++   (void)sync_file_fd;
++   return -1;
++}
++
++int
++drmSyncobjReset(int fd, const uint32_t *handles, uint32_t handle_count)
++{
++   (void)fd;
++   (void)handles;
++   (void)handle_count;
++   return -1;
++}
++
++int
++drmSyncobjSignal(int fd, const uint32_t *handles, uint32_t handle_count)
++{
++   (void)fd;
++   (void)handles;
++   (void)handle_count;
++   return -1;
++}
++
++int
++drmSyncobjTimelineSignal(int fd, const uint32_t *handles, uint64_t *points,
++                        uint32_t handle_count)
++{
++   (void)fd;
++   (void)handles;
++   (void)points;
++   (void)handle_count;
++   return -1;
++}
++
++int
++drmSyncobjTimelineWait(int fd, uint32_t *handles, uint64_t *points,
++                      unsigned num_handles, int64_t timeout_nsec,
++                      unsigned flags, uint32_t *first_signaled)
++{
++   (void)fd;
++   (void)handles;
++   (void)points;
++   (void)num_handles;
++   (void)timeout_nsec;
++   (void)flags;
++   if (first_signaled && num_handles)
++      *first_signaled = handles[0];
++   return 0;
++}
++
++int
++drmSyncobjQuery(int fd, uint32_t *handles, uint64_t *points,
++                uint32_t handle_count)
++{
++   (void)fd;
++   (void)handles;
++   (void)points;
++   (void)handle_count;
++   return -1;
++}
++
++int
++drmSyncobjQuery2(int fd, uint32_t *handles, uint64_t *points,
++                 uint32_t handle_count, uint32_t flags)
++{
++   (void)fd;
++   (void)handles;
++   (void)points;
++   (void)handle_count;
++   (void)flags;
++   return -1;
++}
++
++int
++drmSyncobjTransfer(int fd, uint32_t dst_handle, uint64_t dst_point,
++                   uint32_t src_handle, uint64_t src_point, uint32_t flags)
++{
++   (void)fd;
++   (void)dst_handle;
++   (void)dst_point;
++   (void)src_handle;
++   (void)src_point;
++   (void)flags;
++   return -1;
++}
++
++int
++drmSyncobjEventfd(int fd, uint32_t handle, uint64_t point, int ev_fd,
++                  uint32_t flags)
++{
++   (void)fd;
++   (void)handle;
++   (void)point;
++   (void)ev_fd;
++   (void)flags;
++   return -1;
++}

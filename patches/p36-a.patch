@@ -1,0 +1,166 @@
+diff --git a/src/panfrost/lib/kmod/xnu_kmod.c b/src/panfrost/lib/kmod/xnu_kmod.c
+index 7847a78..61d40ea 100644
+--- a/src/panfrost/lib/kmod/xnu_kmod.c
++++ b/src/panfrost/lib/kmod/xnu_kmod.c
+@@ -18,6 +18,11 @@
+ 
+ extern const struct pan_kmod_ops panfrost_kmod_ops;
+ 
++int xnu_kmod_submit_jc(struct pan_kmod_dev *pan_kdev, uint64_t jc);
++int xnu_kmod_submit_batch_begin(struct pan_kmod_dev *pan_kdev);
++int xnu_kmod_submit_batch_end(struct pan_kmod_dev *pan_kdev);
++int xnu_kmod_submit_jc_nosync(struct pan_kmod_dev *pan_kdev, uint64_t jc);
++
+ #define RUBYGPU_GPU_ID 0x92041010ULL
+ #define RUBYGPU_SHADER_PRESENT 0x00050005ULL
+ #define RUBYGPU_TILER_FEATURES 0x00000809U
+@@ -50,6 +55,7 @@ struct xnu_kmod_dev {
+ struct xnu_kmod_bo {
+    struct pan_kmod_bo base;
+    struct xnu_kmod_bo *next;
++   bool cpu_mapped;
+ };
+ 
+ struct xnu_kmod_vm {
+@@ -434,6 +440,7 @@ xnu_kmod_bo_mmap(struct pan_kmod_bo *bo, int prot, int flags, void *host_addr)
+       errno = ENOMEM;
+       return MAP_FAILED;
+    }
++   container_of(bo, struct xnu_kmod_bo, base)->cpu_mapped = true;
+    return (void *)(uintptr_t)addr;
+ }
+ 
+@@ -596,6 +603,28 @@ xnu_sync_all_bos(struct xnu_kmod_dev *dev)
+    return 0;
+ }
+ 
++static int
++xnu_kmod_submit_one(struct xnu_kmod_dev *dev, uint64_t jc)
++{
++   struct ruby_gpu_submit_req req = {
++      .vm = dev->vm->base.handle,
++      .job_va = jc,
++      .timeout_ms = RUBYGPU_JOB_TIMEOUT_MS,
++   };
++   struct ruby_gpu_submit_rep rep = {0};
++   size_t out_size = sizeof(rep);
++   kern_return_t kr = xnu_call(dev->conn, kRubyGPUMethodSubmit, &req,
++                               sizeof(req), &rep, &out_size);
++   int ret = (kr == KERN_SUCCESS && rep.status == RUBYGPU_OK) ? 0 : -1;
++
++   mesa_logi("RubyGPU submit jc=0x%" PRIx64 " kr=0x%x status=%u hits=%u "
++             "spur=%u raw=0x%x", jc, kr, rep.status, rep.hits,
++             rep.spur, rep.raw);
++   if (ret)
++      errno = EIO;
++   return ret;
++}
++
+ int
+ panfrost_kmod_submit(struct pan_kmod_dev *pan_kdev,
+                      struct drm_panfrost_submit *submit)
+@@ -611,27 +640,47 @@ panfrost_kmod_submit(struct pan_kmod_dev *pan_kdev,
+       return -1;
+    }
+ 
+-   struct ruby_gpu_submit_req req = {
+-      .vm = dev->vm->base.handle,
+-      .job_va = submit->jc,
+-      .timeout_ms = RUBYGPU_JOB_TIMEOUT_MS,
+-   };
+-   struct ruby_gpu_submit_rep rep = {0};
+-   size_t out_size = sizeof(rep);
+-   kern_return_t kr = xnu_call(dev->conn, kRubyGPUMethodSubmit, &req,
+-                               sizeof(req), &rep, &out_size);
+-   int ret = (kr == KERN_SUCCESS && rep.status == RUBYGPU_OK) ? 0 : -1;
+-
+-   mesa_logi("RubyGPU submit jc=0x%" PRIx64 " kr=0x%x status=%u hits=%u "
+-             "spur=%u raw=0x%x", submit->jc, kr, rep.status, rep.hits,
+-             rep.spur, rep.raw);
++   int ret = xnu_kmod_submit_one(dev, submit->jc);
+    if (xnu_sync_all_bos(dev))
+       ret = -1;
+-   if (ret)
+-      errno = EIO;
+    return ret;
+ }
+ 
++/* One kbase batch submits several atoms back to back with no CPU writes in
++ * between, so the cache sync only has to happen at the batch boundaries. */
++int
++xnu_kmod_submit_batch_begin(struct pan_kmod_dev *pan_kdev)
++{
++   struct xnu_kmod_dev *dev = container_of(pan_kdev, struct xnu_kmod_dev, base);
++   if (!dev->vm) {
++      errno = EINVAL;
++      return -1;
++   }
++   return xnu_sync_all_bos(dev) ? -1 : 0;
++}
++
++int
++xnu_kmod_submit_batch_end(struct pan_kmod_dev *pan_kdev)
++{
++   struct xnu_kmod_dev *dev = container_of(pan_kdev, struct xnu_kmod_dev, base);
++   if (!dev->vm) {
++      errno = EINVAL;
++      return -1;
++   }
++   return xnu_sync_all_bos(dev) ? -1 : 0;
++}
++
++int
++xnu_kmod_submit_jc_nosync(struct pan_kmod_dev *pan_kdev, uint64_t jc)
++{
++   struct xnu_kmod_dev *dev = container_of(pan_kdev, struct xnu_kmod_dev, base);
++   if (!dev->vm || !jc) {
++      errno = EINVAL;
++      return -1;
++   }
++   return xnu_kmod_submit_one(dev, jc);
++}
++
+ /* Submit one job chain by GPU VA and block until the kernel reports it done.
+  * The RubyGPU UAPI has a single job_va per submission, so a vertex/tiler atom
+  * and the fragment atom that depends on it go out as two calls in order.
+diff --git a/src/panfrost/lib/kmod/rubygpu_kbase_stubs.c b/src/panfrost/lib/kmod/rubygpu_kbase_stubs.c
+index 80d4d39..f80bb7c 100644
+--- a/src/panfrost/lib/kmod/rubygpu_kbase_stubs.c
++++ b/src/panfrost/lib/kmod/rubygpu_kbase_stubs.c
+@@ -11,6 +11,9 @@
+ #include "kmod/kbase_kmod.h"
+ 
+ int xnu_kmod_submit_jc(struct pan_kmod_dev *pan_kdev, uint64_t jc);
++int xnu_kmod_submit_batch_begin(struct pan_kmod_dev *pan_kdev);
++int xnu_kmod_submit_batch_end(struct pan_kmod_dev *pan_kdev);
++int xnu_kmod_submit_jc_nosync(struct pan_kmod_dev *pan_kdev, uint64_t jc);
+ 
+ bool
+ pan_kmod_kbase_is_csf(const struct pan_kmod_dev *dev)
+@@ -23,13 +26,23 @@ bool
+ pan_kmod_kbase_submit(struct pan_kmod_dev *dev,
+                       const struct pan_kmod_kbase_atom *atoms, unsigned nr_atoms)
+ {
++   /* One atom batch has no CPU writes between atoms, so a single cache sync
++    * at each end of the batch is enough (six full sync passes per frame
++    * otherwise). */
++   if (xnu_kmod_submit_batch_begin(dev))
++      return false;
++   bool ok = true;
+    for (unsigned i = 0; i < nr_atoms; i++) {
+       if (!atoms[i].jc)
+          continue;
+-      if (xnu_kmod_submit_jc(dev, atoms[i].jc))
+-         return false;
++      if (xnu_kmod_submit_jc_nosync(dev, atoms[i].jc)) {
++         ok = false;
++         break;
++      }
+    }
+-   return true;
++   if (xnu_kmod_submit_batch_end(dev))
++      ok = false;
++   return ok;
+ }
+ 
+ uint64_t
