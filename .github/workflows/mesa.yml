@@ -81,7 +81,7 @@ jobs:
           PKGCONF_PREFIX=$(brew --prefix pkgconf)
           python3 -m venv .venv
           .venv/bin/pip install --upgrade pip >/dev/null
-          .venv/bin/pip install meson==1.7.2 ninja==1.11.1 packaging setuptools
+          .venv/bin/pip install meson==1.7.2 ninja==1.11.1 packaging setuptools mako pyyaml
           echo "TOOLBIN=$LLVM_PREFIX/bin" >> "$GITHUB_ENV"
           echo "BISON=$BISON_PREFIX/bin" >> "$GITHUB_ENV"
           echo "LLVM_CONFIG=$LLVM_PREFIX/bin/llvm-config" >> "$GITHUB_ENV"
