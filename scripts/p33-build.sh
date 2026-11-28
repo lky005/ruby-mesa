@@ -113,7 +113,7 @@ ios)
     meson setup "$BUILD" "$MESA" --cross-file "$CROSS" \
       -Dgallium-drivers=panfrost -Dpanfrost-rust=false -Dllvm=disabled \
       -Dplatforms=macos -Dvulkan-drivers= -Dglx=disabled -Dspirv-tools=disabled -Dshader-cache=disabled \
-      $EGL_ARGS -Dbuild-tests=false \
+      -Dzstd=disabled $EGL_ARGS -Dbuild-tests=false \
       "-Dc_args=-I$SHIM/include" --wrap-mode=nodownload
   fi
   ninja -C "$BUILD" \

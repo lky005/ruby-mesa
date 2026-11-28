@@ -86,6 +86,7 @@ jobs:
           echo "BISON=$BISON_PREFIX/bin" >> "$GITHUB_ENV"
           echo "LLVM_CONFIG=$LLVM_PREFIX/bin/llvm-config" >> "$GITHUB_ENV"
           echo "PKG_CONFIG=$PKGCONF_PREFIX/bin/pkg-config" >> "$GITHUB_ENV"
+          echo "PKG_CONFIG_LIBDIR=" >> "$GITHUB_ENV"
           echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
           echo "$LLVM_PREFIX/bin" >> "$GITHUB_PATH"
           echo "$BISON_PREFIX/bin" >> "$GITHUB_PATH"
