@@ -156,7 +156,12 @@ jobs:
       - name: Host deps (SPIRV-Tools 2025.5 + SPIRV-LLVM-Translator 19.1.0)
         run: |
           git clone --depth 1 --branch v2025.5 https://github.com/KhronosGroup/SPIRV-Tools.git spirv-tools
-          git clone --depth 1 https://github.com/KhronosGroup/SPIRV-Headers.git spirv-headers
+          HDR_SHA=$(sed -n "s/.*'spirv_headers_revision': '\([0-9a-f]\{40\}\)'.*/\1/p" spirv-tools/DEPS | head -1)
+          echo "spirv-headers pin: $HDR_SHA"
+          git init -q spirv-headers
+          git -C spirv-headers remote add origin https://github.com/KhronosGroup/SPIRV-Headers.git
+          git -C spirv-headers fetch -q --depth 1 origin "$HDR_SHA"
+          git -C spirv-headers checkout -q FETCH_HEAD
           cmake -S spirv-tools -B spirv-tools/build             -DCMAKE_BUILD_TYPE=Release -DSPIRV_SKIP_TESTS=ON             -DSPIRV_SKIP_EXECUTABLES=ON -DSPIRV-Headers_SOURCE_DIR="$PWD/spirv-headers"             -DCMAKE_INSTALL_PREFIX="$PWD/hostdeps"
           cmake --build spirv-tools/build -j
           cmake --install spirv-tools/build
