@@ -65,6 +65,18 @@ stage=${1:-ios}
 
 case "$stage" in
 pregen)
+  if [ ! -f "$MESA/src/panfrost/libpan/pregen/libpan_shaders_v9.h" ]; then
+    [ -f "$PREGEN/libpan_shaders_v9.h" ] || {
+      echo "missing bundled pregen data under $PREGEN" >&2
+      exit 2
+    }
+    mkdir -p "$MESA/src/panfrost/libpan/pregen"
+    cp "$PREGEN"/libpan_shaders_v9.h \
+       "$PREGEN"/libpan_shaders_v9.c \
+       "$PREGEN"/libpan_v9.h \
+       "$PREGEN"/libpan_v9.cpp \
+       "$MESA/src/panfrost/libpan/pregen/"
+  fi
   if [ ! -f "$MESA/build-native/build.ninja" ]; then
     meson setup "$MESA/build-native" "$MESA" \
       -Dgallium-drivers=panfrost -Dpanfrost-rust=false \
