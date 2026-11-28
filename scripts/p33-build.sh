@@ -90,28 +90,37 @@ pregen)
       --wrap-mode=nodownload
   fi
 
-  # First pass links mesa_clc; it may fail at run time until the rpath to
-  # the LLVM-provided libc++abi is present. Fix once, then rerun.
-  set +e
-  ninja -C "$MESA/build-native" \
-    src/panfrost/libpan/libpan_shaders_v9.h \
-    src/panfrost/libpan/libpan_v9.h
-  set -e
+  # Host tools are needed downstream either way (VK uses mesa_clc and
+  # panfrost_compile; the GL pregen refresh uses mesa_clc).
+  ninja -C "$MESA/build-native" src/compiler/clc/mesa_clc
   CLC="$MESA/build-native/src/compiler/clc/mesa_clc"
   if [ -x "$CLC" ] && ! otool -l "$CLC" | grep -q "$TOOLBIN"; then
     install_name_tool -add_rpath "$TOOLBIN" "$CLC"
   fi
-  ninja -C "$MESA/build-native" \
-    src/panfrost/libpan/libpan_shaders_v9.h \
-    src/panfrost/libpan/libpan_v9.h
+  ninja -C "$MESA/build-native" src/panfrost/libpan/panfrost_compile 2>/dev/null || true
 
-  mkdir -p "$MESA/src/panfrost/libpan/pregen"
-  cp "$MESA/build-native/src/panfrost/libpan/libpan_shaders_v9.h" \
-     "$MESA/build-native/src/panfrost/libpan/libpan_shaders_v9.c" \
-     "$MESA/build-native/src/panfrost/libpan/libpan_v9.h" \
-     "$MESA/build-native/src/panfrost/libpan/libpan_v9.cpp" \
-     "$MESA/src/panfrost/libpan/pregen/"
-  echo "pregen refreshed: $MESA/src/panfrost/libpan/pregen"
+  # The patch line replaces the upstream libpan pregen generator with the
+  # bundled data, so a fresh tree has no generator target. Refresh only when
+  # the target still exists (unpatched or partially patched trees).
+  if ninja -C "$MESA/build-native" -t targets all 2>/dev/null | grep -q 'libpan_shaders_v9'; then
+    set +e
+    ninja -C "$MESA/build-native" \
+      src/panfrost/libpan/libpan_shaders_v9.h \
+      src/panfrost/libpan/libpan_v9.h
+    set -e
+    ninja -C "$MESA/build-native" \
+      src/panfrost/libpan/libpan_shaders_v9.h \
+      src/panfrost/libpan/libpan_v9.h
+    mkdir -p "$MESA/src/panfrost/libpan/pregen"
+    cp "$MESA/build-native/src/panfrost/libpan/libpan_shaders_v9.h" \
+       "$MESA/build-native/src/panfrost/libpan/libpan_shaders_v9.c" \
+       "$MESA/build-native/src/panfrost/libpan/libpan_v9.h" \
+       "$MESA/build-native/src/panfrost/libpan/libpan_v9.cpp" \
+       "$MESA/src/panfrost/libpan/pregen/"
+    echo "pregen refreshed: $MESA/src/panfrost/libpan/pregen"
+  else
+    echo "pregen generator absent (patch line uses bundled data); keeping $PREGEN"
+  fi
   ;;
 
 ios)
