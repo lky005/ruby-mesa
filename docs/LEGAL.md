@@ -9,7 +9,7 @@ advice; run your own review before redistributing binaries.
 ```text
 Mesa (MIT) ─┬─ patches (MIT derivative) ─┐
 JimVulkan (MIT) ─┴─ patches (MIT derivative) ─┼─ this repo (MIT original parts)
-Khronos headers (Apache-2.0) ────────────────┤
+Khronos headers (Apache-2.0 OR MIT) ────────┤
 libdrm headers (MIT) ────────────────────────┘
 ```
 
@@ -20,11 +20,12 @@ libdrm headers (MIT) ───────────────────�
 - **JimVulkan mali-panvk** is MIT (GitHub `license.spdx_id` = MIT). The VK
   patches carry its headers through unchanged; `NOTICE` records the pin
   `58f2c55854bd48b18df756edb11f187af9cd2fde`.
-- **Khronos Vulkan headers** are Apache-2.0. Only the headers already
-  present in the Mesa tree at pin time are touched (`vulkan_beta.h` in
-  `p35-a2.patch`); they are not relicensed. Apache-2.0 obligations are met
-  by keeping the license header in those files and listing the component
-  in `NOTICE`.
+- **Khronos Vulkan headers** are Apache-2.0 OR MIT (the per-file SPDX
+  headers in the vulkan headers carry the dual grant). Only the headers
+  already present in the Mesa tree at pin time are touched (`vulkan_beta.h`
+  in `p35-a2.patch`); they are not relicensed. Apache-2.0/MIT obligations
+  are met by keeping the license header in those files and listing the
+  component in `NOTICE`.
 - **libdrm** is MIT. Only headers are used, plus a stub translation unit
   (`rubygpu_drm_stub.c`) that fails at runtime; there is no libdrm runtime
   dependency and no DRM kernel interface here.

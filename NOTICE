@@ -22,8 +22,9 @@ ships no binaries.
 
 ## Headers and tools not vendored
 
-- Khronos Vulkan headers (Apache-2.0): `vulkan_beta.h` is borrowed from the
-  Mesa tree at pin time (see `p35-a2.patch`). Do not relicense.
+- Khronos Vulkan headers (Apache-2.0 OR MIT; per-file SPDX headers):
+  `vulkan_beta.h` is borrowed from the Mesa tree at pin time (see
+  `p35-a2.patch`). Do not relicense.
 - libdrm 2.4.131 headers (MIT): header-only use plus a failure stub
   (`rubygpu_drm_stub.c` in `p35-a2.patch`); no runtime DRM dependency.
 - Build-time tools are fetched by the user or CI, never vendored: LLVM 19
@@ -42,6 +43,16 @@ This is an unofficial research port. Mesa is a project of freedesktop.org;
 Mali is a trademark of Arm Limited; Metal, iPhone and Xcode are trademarks
 of Apple Inc. The names are used nominatively to describe the port and the
 build host, with no endorsement implied by any of the above parties.
+
+## Acknowledgements
+
+- **JimVulkan** — the mali-panvk v9 userland that the VK tree derives from;
+  the P3.5/P3.6 bring-up started from that work.
+- **lky005 (ruby-ios-bringup)** — the RubyGPU kernel driver line (0360:
+  device/power/MMU/BO/submit/context, INTID487 IRQ, SG BOs, per-task surface
+  ownership, `IOAcceleratorES`), without which the ICD has no kernel face.
+- The Mesa/Panfrost maintainers, Khronos and the libdrm authors — see the
+  projects above.
 
 ## Boundaries
 

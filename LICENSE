@@ -1,6 +1,6 @@
 MIT License
 
-Copyright (c) 2026 the ruby-ios-bringup contributors
+Copyright (c) 2026 the ruby-mesa contributors
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
@@ -29,7 +29,7 @@ in this repository.
 
 - Mesa (https://gitlab.freedesktop.org/mesa/mesa), MIT.
 - JimVulkan mali-panvk (https://github.com/JimVulkan/mali-panvk), MIT.
-- Khronos Vulkan headers, Apache-2.0.
+- Khronos Vulkan headers, Apache-2.0 OR MIT (per-file SPDX, see NOTICE).
 - libdrm headers, MIT.
 
 See NOTICE for the exact pins and provenance.

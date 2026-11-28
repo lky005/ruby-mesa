@@ -75,6 +75,14 @@ are being wired in the open (M3c).
 - Build times, tool versions and Xcode SDK versions are pinned in docs/BUILD
   but only exercised on one host.
 
+## Acknowledgements
+
+- **JimVulkan** — the mali-panvk v9 userland that the VK tree derives from.
+- **lky005 (ruby-ios-bringup)** — the RubyGPU kernel driver line (0360) that
+  gives this userland its kernel face.
+- The Mesa/Panfrost maintainers, Khronos and the libdrm authors; details and
+  pins in `NOTICE`.
+
 ## License
 
 Original code and scripts: MIT (see `LICENSE`). The patches modify Mesa and
