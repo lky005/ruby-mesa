@@ -119,3 +119,88 @@ jobs:
         with:
           name: ruby-gl-ios
           path: build/
+
+  vk-gates:
+    if: github.event_name == 'workflow_dispatch' && inputs.full_build == 'true'
+    runs-on: macos-15
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Toolchain (brew + venv)
+        run: |
+          brew install llvm@19 bison pkgconf glslang
+          LLVM_PREFIX=$(brew --prefix llvm@19)
+          BISON_PREFIX=$(brew --prefix bison)
+          PKGCONF_PREFIX=$(brew --prefix pkgconf)
+          GLSLANG_PREFIX=$(brew --prefix glslang)
+          python3 -m venv .venv
+          .venv/bin/pip install --upgrade pip >/dev/null
+          .venv/bin/pip install meson==1.7.2 ninja==1.11.1 packaging setuptools mako pyyaml
+          echo "TOOLBIN=$LLVM_PREFIX/bin" >> "$GITHUB_ENV"
+          echo "BISON=$BISON_PREFIX/bin" >> "$GITHUB_ENV"
+          echo "LLVM_CONFIG=$LLVM_PREFIX/bin/llvm-config" >> "$GITHUB_ENV"
+          echo "PKG_CONFIG=$PKGCONF_PREFIX/bin/pkg-config" >> "$GITHUB_ENV"
+          echo "PKG_CONFIG_LIBDIR=" >> "$GITHUB_ENV"
+          echo "GLSLANG=$GLSLANG_PREFIX" >> "$GITHUB_ENV"
+          echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
+          echo "$LLVM_PREFIX/bin" >> "$GITHUB_PATH"
+          echo "$BISON_PREFIX/bin" >> "$GITHUB_PATH"
+          echo "$PKGCONF_PREFIX/bin" >> "$GITHUB_PATH"
+          echo "$GLSLANG_PREFIX/bin" >> "$GITHUB_PATH"
+
+      - name: Cross file
+        run: sh scripts/gen-cross.sh
+
+      - name: Fetch and patch GL tree (host tools + headers)
+        run: |
+          git init mesa
+          git -C mesa remote add origin https://github.com/chaotic-cx/mesa-mirror.git
+          git -C mesa fetch --depth 1 origin "$MESA_PIN"
+          git -C mesa checkout -q FETCH_HEAD
+          sh scripts/apply-patches.sh mesa gl
+
+      - name: GL host pregen and tools (mesa_clc, pregen data)
+        run: |
+          MESA="$PWD/mesa" bash scripts/p33-build.sh pregen
+          ninja -C mesa/build-native src/panfrost/libpan/panfrost_compile 2>/dev/null || true
+
+      - name: Fetch and patch VK tree
+        run: |
+          git init jimvulkan
+          git -C jimvulkan remote add origin https://github.com/JimVulkan/mali-panvk.git
+          git -C jimvulkan fetch --depth 1 origin "$JV_PIN"
+          git -C jimvulkan checkout -q FETCH_HEAD
+          sh scripts/apply-patches.sh jimvulkan vk
+
+      - name: Prepare VK tree (vulkan_beta.h, pregen)
+        run: |
+          cp mesa/include/vulkan/vulkan_beta.h jimvulkan/include/vulkan/
+          mkdir -p jimvulkan/src/panfrost/libpan/pregen
+          cp pregen/libpan_shaders_v9.h pregen/libpan_shaders_v9.c \
+             pregen/libpan_v9.h pregen/libpan_v9.cpp \
+             jimvulkan/src/panfrost/libpan/pregen/
+
+      - name: Configure and build the PanVK ICD
+        run: |
+          export PATH="$PWD/mesa/build-native/src/compiler/clc:$PWD/mesa/build-native/src/panfrost/libpan:$PATH"
+          meson setup build-ios-vk jimvulkan --cross-file scripts/ios-arm64-cross.txt \
+            -Dgallium-drivers= -Dvulkan-drivers=panfrost -Dllvm=disabled \
+            -Dmesa-clc=system -Dprecomp-compiler=system -Dplatforms=macos \
+            -Dglx=disabled -Dspirv-tools=disabled -Dshader-cache=disabled \
+            -Dzstd=disabled -Dbuild-tests=false \
+            "-Dc_args=-I$PWD/shim/include" --wrap-mode=nodownload
+          ninja -C build-ios-vk
+
+      - name: Smoke apps and hashes
+        run: |
+          mkdir -p build-vk
+          MESA_DIR="$PWD/jimvulkan" bash scripts/build-bench.sh vkcube3d || true
+          find build-ios-vk -name 'libvulkan_panfrost*.dylib' -exec cp {} build-vk/ \;
+          cp vkcube3d build-vk/ 2>/dev/null || true
+          shasum -a 256 build-vk/* 2>/dev/null | tee build-vk/SHA256SUMS || true
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ruby-vk-ios
+          path: build-vk/
