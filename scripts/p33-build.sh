@@ -28,7 +28,11 @@ HOSTDEPS=${HOSTDEPS:-$ROOT/hostdeps}
 SHIM=${SHIM:-$REPO/shim}
 LIPO=${LIPO:-$ROOT/shimbin}
 BISON=${BISON:-$ROOT/bison/bin}
-LLD=${LLD:-$TOOLBIN/ld64.lld}
+LLD=${LLD:-}
+LINK_ARGS="-Dcpp_link_args=-lc++abi"
+if [ -n "$LLD" ]; then
+  LINK_ARGS="-Dc_link_args=-fuse-ld=$LLD -Dcpp_link_args=-fuse-ld=$LLD -lc++abi"
+fi
 CROSS=${CROSS:-$DIR/ios-arm64-cross.txt}
 PREGEN=${PREGEN:-$REPO/pregen}
 
@@ -86,8 +90,7 @@ pregen)
       -Dgles1=disabled -Dgles2=disabled -Dbuild-tests=false \
       "-Dc_args=-I$SHIM/include -I$HOSTDEPS/include" \
       "-Dcpp_args=-I$SHIM/include -I$HOSTDEPS/include" \
-      "-Dc_link_args=-fuse-ld=$LLD" \
-      "-Dcpp_link_args=-fuse-ld=$LLD -lc++abi" \
+      $LINK_ARGS \
       --wrap-mode=nodownload
   fi
 
