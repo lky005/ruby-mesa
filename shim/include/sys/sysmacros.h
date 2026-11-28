@@ -1,9 +1,7 @@
-/* Cross-build stub: Mesa's build probes sysmacros.h on Darwin. */
-#ifndef _SYS_SYSMACROS_H_
-#define _SYS_SYSMACROS_H_
-
-#define major(x) 0
-#define minor(x) 0
-#define makedev(x, y) 0
-
+/* RubyGPU: Linux-only dev_t helpers, unused on iOS (no DRM render node). */
+#ifndef _RUBYGPU_SYS_SYSMACROS_H
+#define _RUBYGPU_SYS_SYSMACROS_H
+#define major(dev) 0
+#define minor(dev) 0
+#define makedev(ma, mi) 0
 #endif
