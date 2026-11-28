@@ -170,7 +170,10 @@ jobs:
       - name: GL host pregen and tools (mesa_clc, pregen data)
         run: |
           MESA="$PWD/mesa" bash scripts/p33-build.sh pregen
-          ninja -C mesa/build-native src/panfrost/libpan/panfrost_compile 2>/dev/null || true
+          echo "== host tool artifacts =="
+          find mesa/build-native -name 'mesa_clc*' -type f | head -5
+          find mesa/build-native -name 'panfrost_compile*' -type f | head -5
+          ninja -C mesa/build-native -t targets all | grep -iE 'mesa_clc|panfrost_compile' | head -10 || true
 
       - name: Fetch and patch VK tree
         run: |
@@ -190,7 +193,10 @@ jobs:
 
       - name: Configure and build the PanVK ICD
         run: |
-          export PATH="$PWD/mesa/build-native/src/compiler/clc:$PWD/mesa/build-native/src/panfrost/libpan:$PATH"
+          CLCDIR=$(dirname "$(find "$PWD/mesa/build-native" -name mesa_clc -type f | head -1)")
+          PCDIR=$(dirname "$(find "$PWD/mesa/build-native" -name panfrost_compile -type f | head -1)")
+          echo "clc dir: $CLCDIR"
+          export PATH="$CLCDIR:$PCDIR:$PWD/mesa/build-native/src/panfrost/libpan:$PATH"
           meson setup build-ios-vk jimvulkan --cross-file scripts/ios-arm64-cross.txt \
             -Dgallium-drivers= -Dvulkan-drivers=panfrost -Dllvm=disabled \
             -Dmesa-clc=system -Dprecomp-compiler=system -Dplatforms=macos \
