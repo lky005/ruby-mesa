@@ -156,7 +156,8 @@ jobs:
 
       - name: Host deps (SPIRV-Tools 2025.5 static, as in the lab)
         run: |
-          git clone --depth 1 --branch v2025.5 --recurse-submodules --shallow-submodules             https://github.com/KhronosGroup/SPIRV-Tools.git spirv-tools
+          git clone --depth 1 --branch v2025.5             https://github.com/KhronosGroup/SPIRV-Tools.git spirv-tools
+          git -C spirv-tools submodule update --init --depth 1 external/spirv-headers
           cmake -S spirv-tools -B spirv-tools/build             -DCMAKE_BUILD_TYPE=Release -DSPIRV_SKIP_TESTS=ON             -DSPIRV_SKIP_EXECUTABLES=ON -DCMAKE_INSTALL_PREFIX="$PWD/hostdeps"
           cmake --build spirv-tools/build -j
           cmake --install spirv-tools/build
