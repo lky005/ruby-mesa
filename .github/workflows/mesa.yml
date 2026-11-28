@@ -14,6 +14,9 @@ on:
       full_build:
         description: run the macOS gate jobs (toolchain must exist; M3c)
         default: "false"
+      target:
+        description: gates to run (all, gl or vk)
+        default: "all"
   push:
     paths:
       - "patches/**"
@@ -67,7 +70,7 @@ jobs:
           bash -n scripts/build-bench.sh
 
   gates:
-    if: github.event_name == 'workflow_dispatch' && inputs.full_build == 'true'
+    if: github.event_name == 'workflow_dispatch' && inputs.full_build == 'true' && inputs.target != 'vk'
     runs-on: macos-15
     timeout-minutes: 300
     steps:
@@ -75,7 +78,7 @@ jobs:
 
       - name: Toolchain (brew + venv)
         run: |
-          brew install llvm@19 bison pkgconf
+          brew install llvm@19 bison pkgconf lld
           LLVM_PREFIX=$(brew --prefix llvm@19)
           BISON_PREFIX=$(brew --prefix bison)
           PKGCONF_PREFIX=$(brew --prefix pkgconf)
@@ -87,6 +90,8 @@ jobs:
           echo "LLVM_CONFIG=$LLVM_PREFIX/bin/llvm-config" >> "$GITHUB_ENV"
           echo "PKG_CONFIG=$PKGCONF_PREFIX/bin/pkg-config" >> "$GITHUB_ENV"
           echo "PKG_CONFIG_LIBDIR=" >> "$GITHUB_ENV"
+          echo "LLD=$(brew --prefix lld)/bin/ld64.lld" >> "$GITHUB_ENV"
+          echo "$(brew --prefix lld)/bin" >> "$GITHUB_PATH"
           echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
           echo "$LLVM_PREFIX/bin" >> "$GITHUB_PATH"
           echo "$BISON_PREFIX/bin" >> "$GITHUB_PATH"
@@ -121,7 +126,7 @@ jobs:
           path: build/
 
   vk-gates:
-    if: github.event_name == 'workflow_dispatch' && inputs.full_build == 'true'
+    if: github.event_name == 'workflow_dispatch' && inputs.full_build == 'true' && inputs.target != 'gl'
     runs-on: macos-15
     timeout-minutes: 300
     steps:
@@ -129,7 +134,7 @@ jobs:
 
       - name: Toolchain (brew + venv)
         run: |
-          brew install llvm@19 bison pkgconf glslang
+          brew install llvm@19 bison pkgconf glslang lld
           LLVM_PREFIX=$(brew --prefix llvm@19)
           BISON_PREFIX=$(brew --prefix bison)
           PKGCONF_PREFIX=$(brew --prefix pkgconf)
@@ -143,6 +148,8 @@ jobs:
           echo "PKG_CONFIG=$PKGCONF_PREFIX/bin/pkg-config" >> "$GITHUB_ENV"
           echo "PKG_CONFIG_LIBDIR=" >> "$GITHUB_ENV"
           echo "GLSLANG=$GLSLANG_PREFIX" >> "$GITHUB_ENV"
+          echo "LLD=$(brew --prefix lld)/bin/ld64.lld" >> "$GITHUB_ENV"
+          echo "$(brew --prefix lld)/bin" >> "$GITHUB_PATH"
           echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
           echo "$LLVM_PREFIX/bin" >> "$GITHUB_PATH"
           echo "$BISON_PREFIX/bin" >> "$GITHUB_PATH"

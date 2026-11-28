@@ -28,6 +28,7 @@ HOSTDEPS=${HOSTDEPS:-$ROOT/hostdeps}
 SHIM=${SHIM:-$REPO/shim}
 LIPO=${LIPO:-$ROOT/shimbin}
 BISON=${BISON:-$ROOT/bison/bin}
+LLD=${LLD:-$TOOLBIN/ld64.lld}
 CROSS=${CROSS:-$DIR/ios-arm64-cross.txt}
 PREGEN=${PREGEN:-$REPO/pregen}
 
@@ -63,8 +64,8 @@ pregen)
       -Dgles1=disabled -Dgles2=disabled -Dbuild-tests=false \
       "-Dc_args=-I$SHIM/include -I$HOSTDEPS/include" \
       "-Dcpp_args=-I$SHIM/include -I$HOSTDEPS/include" \
-      "-Dc_link_args=-fuse-ld=$TOOLBIN/ld64.lld" \
-      "-Dcpp_link_args=-fuse-ld=$TOOLBIN/ld64.lld -lc++abi" \
+      "-Dc_link_args=-fuse-ld=$LLD" \
+      "-Dcpp_link_args=-fuse-ld=$LLD -lc++abi" \
       --wrap-mode=nodownload
   fi
 
