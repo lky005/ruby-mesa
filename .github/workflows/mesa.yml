@@ -199,7 +199,7 @@ jobs:
           export PATH="$CLCDIR:$PCDIR:$PWD/mesa/build-native/src/panfrost/libpan:$PATH"
           meson setup build-ios-vk jimvulkan --cross-file scripts/ios-arm64-cross.txt \
             -Dgallium-drivers= -Dvulkan-drivers=panfrost -Dllvm=disabled \
-            -Dmesa-clc=system -Dprecomp-compiler=system -Dplatforms=macos \
+            -Dmesa-clc=system -Dprecomp-compiler=auto -Dplatforms=macos \
             -Dglx=disabled -Dspirv-tools=disabled -Dshader-cache=disabled \
             -Dzstd=disabled -Dbuild-tests=false \
             "-Dc_args=-I$PWD/shim/include" --wrap-mode=nodownload
