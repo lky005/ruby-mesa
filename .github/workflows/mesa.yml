@@ -154,6 +154,16 @@ jobs:
           echo "$PKGCONF_PREFIX/bin" >> "$GITHUB_PATH"
           echo "$GLSLANG_PREFIX/bin" >> "$GITHUB_PATH"
 
+      - name: Host deps (SPIRV-Tools 2025.5 static, as in the lab)
+        run: |
+          git clone --depth 1 --branch v2025.5.1 --recurse-submodules --shallow-submodules             https://github.com/KhronosGroup/SPIRV-Tools.git spirv-tools
+          cmake -S spirv-tools -B spirv-tools/build             -DCMAKE_BUILD_TYPE=Release -DSPIRV_SKIP_TESTS=ON             -DSPIRV_SKIP_EXECUTABLES=ON -DCMAKE_INSTALL_PREFIX="$PWD/hostdeps"
+          cmake --build spirv-tools/build -j
+          cmake --install spirv-tools/build
+          echo "HOSTDEPS=$PWD/hostdeps" >> "$GITHUB_ENV"
+          echo "PKG_CONFIG_PATH=$PWD/hostdeps/lib/pkgconfig" >> "$GITHUB_ENV"
+          ls hostdeps/lib | grep -i spirv
+
       - name: Cross file
         run: sh scripts/gen-cross.sh
 
