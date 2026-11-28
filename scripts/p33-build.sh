@@ -99,23 +99,17 @@ pregen)
     install_name_tool -add_rpath "$TOOLBIN" "$CLC"
   fi
 
-  # The patch line replaces the upstream libpan pregen generator with the
-  # bundled data, so a fresh tree has no generator target. Refresh only when
-  # the target still exists (unpatched or partially patched trees).
-  if ninja -C "$MESA/build-native" -t targets all 2>/dev/null | grep -q 'libpan_shaders_v9'; then
-    set +e
-    ninja -C "$MESA/build-native" \
-      src/panfrost/libpan/libpan_shaders_v9.h \
-      src/panfrost/libpan/libpan_v9.h
-    set -e
-    ninja -C "$MESA/build-native" \
-      src/panfrost/libpan/libpan_shaders_v9.h \
-      src/panfrost/libpan/libpan_v9.h
+  # The full native build above also produces the libpan pregen generator
+  # output when the generator target exists (unpatched trees). The patch
+  # line replaces it with bundled data, so a fresh tree produces nothing
+  # here; refresh only when the generator actually ran.
+  BROOT="$MESA/build-native/src/panfrost/libpan"
+  if [ -f "$BROOT/libpan_shaders_v9.h" ] && [ -f "$BROOT/libpan_shaders_v9.c" ]; then
     mkdir -p "$MESA/src/panfrost/libpan/pregen"
-    cp "$MESA/build-native/src/panfrost/libpan/libpan_shaders_v9.h" \
-       "$MESA/build-native/src/panfrost/libpan/libpan_shaders_v9.c" \
-       "$MESA/build-native/src/panfrost/libpan/libpan_v9.h" \
-       "$MESA/build-native/src/panfrost/libpan/libpan_v9.cpp" \
+    cp "$BROOT/libpan_shaders_v9.h" \
+       "$BROOT/libpan_shaders_v9.c" \
+       "$BROOT/libpan_v9.h" \
+       "$BROOT/libpan_v9.cpp" \
        "$MESA/src/panfrost/libpan/pregen/"
     echo "pregen refreshed: $MESA/src/panfrost/libpan/pregen"
   else
