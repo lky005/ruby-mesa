@@ -29,20 +29,16 @@ SHIM=${SHIM:-$REPO/shim}
 LIPO=${LIPO:-$ROOT/shimbin}
 BISON=${BISON:-$ROOT/bison/bin}
 LLD=${LLD:-}
-# brew LLVM is built with zstd, but the keg is not on the default link path.
-ZSTD_LINK=""
+# brew LLVM is built with zstd; the keg is not on the default link path.
 if command -v brew >/dev/null 2>&1; then
   ZSTD_PREFIX=$(brew --prefix zstd 2>/dev/null || true)
   if [ -n "$ZSTD_PREFIX" ] && [ -d "$ZSTD_PREFIX/lib" ]; then
-    ZSTD_LINK="-L$ZSTD_PREFIX/lib"
+    export LIBRARY_PATH="$ZSTD_PREFIX/lib${LIBRARY_PATH:+:$LIBRARY_PATH}"
   fi
 fi
 LINK_ARGS="-Dcpp_link_args=-lc++abi"
-if [ -n "$ZSTD_LINK" ]; then
-  LINK_ARGS="$LINK_ARGS $ZSTD_LINK"
-fi
 if [ -n "$LLD" ]; then
-  LINK_ARGS="-Dc_link_args=-fuse-ld=$LLD $ZSTD_LINK -Dcpp_link_args=-fuse-ld=$LLD -lc++abi $ZSTD_LINK"
+  LINK_ARGS="-Dc_link_args=-fuse-ld=$LLD -Dcpp_link_args=-fuse-ld=$LLD -lc++abi"
 fi
 CROSS=${CROSS:-$DIR/ios-arm64-cross.txt}
 PREGEN=${PREGEN:-$REPO/pregen}
