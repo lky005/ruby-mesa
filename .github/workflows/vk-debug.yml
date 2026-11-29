@@ -41,7 +41,7 @@ jobs:
           : > ci-logs/01-toolchain.log
           git config --global http.lowSpeedLimit 1000
           git config --global http.lowSpeedTime 60
-          brew install llvm@19 bison pkgconf glslang 2>&1 | tee -a ci-logs/01-toolchain.log
+          brew install llvm@19 bison pkgconf glslang zstd 2>&1 | tee -a ci-logs/01-toolchain.log
           LLVM_PREFIX=$(brew --prefix llvm@19)
           BISON_PREFIX=$(brew --prefix bison)
           PKGCONF_PREFIX=$(brew --prefix pkgconf)
