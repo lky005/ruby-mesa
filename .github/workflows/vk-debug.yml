@@ -139,14 +139,12 @@ jobs:
           git -C jimvulkan checkout FETCH_HEAD 2>&1 | tee -a ci-logs/09-vk-fetch.log
           sh scripts/apply-patches.sh jimvulkan vk 2>&1 | tee -a ci-logs/09-vk-fetch.log
 
-      - name: Prepare VK tree (vulkan_beta.h, pregen)
+      - name: Prepare VK tree (vulkan_beta.h)
         timeout-minutes: 5
         run: |
           set -o pipefail
           : > ci-logs/10-vk-prep.log
           cp mesa/include/vulkan/vulkan_beta.h jimvulkan/include/vulkan/ 2>&1 | tee -a ci-logs/10-vk-prep.log
-          mkdir -p jimvulkan/src/panfrost/libpan/pregen
-          cp pregen/libpan_shaders_v9.h pregen/libpan_shaders_v9.c              pregen/libpan_v9.h pregen/libpan_v9.cpp              jimvulkan/src/panfrost/libpan/pregen/ 2>&1 | tee -a ci-logs/10-vk-prep.log
 
       - name: Configure and build the PanVK ICD
         timeout-minutes: 60
