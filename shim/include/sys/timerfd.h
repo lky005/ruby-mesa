@@ -1,7 +1,6 @@
 #ifndef _RUBYGPU_SYS_TIMERFD_H
 #define _RUBYGPU_SYS_TIMERFD_H
 
-/* Build-only shim: the Linux DRM backend is compiled but never used on XNU. */
 #include <errno.h>
 #include <time.h>
 
@@ -18,6 +17,8 @@ struct itimerspec {
 #define TFD_TIMER_ABSTIME 1
 #define TFD_TIMER_CANCEL_ON_SET 2
 
+#ifdef RUBY_HOST_BUILD
+/* Native pregen only: the Linux DRM backend is compiled but never run. */
 static inline int timerfd_create(int clockid, int flags)
 {
     (void)clockid;
@@ -45,5 +46,12 @@ static inline int timerfd_gettime(int fd, struct itimerspec *curr_value)
     errno = ENOSYS;
     return -1;
 }
+#else
+int timerfd_create(int clockid, int flags);
+int timerfd_settime(int fd, int flags,
+                    const struct itimerspec *new_value,
+                    struct itimerspec *old_value);
+int timerfd_gettime(int fd, struct itimerspec *curr_value);
+#endif
 
 #endif /* _RUBYGPU_SYS_TIMERFD_H */

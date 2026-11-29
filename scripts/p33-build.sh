@@ -85,8 +85,8 @@ pregen)
       -Dshared-llvm=disabled $RTTI_ARG -Dplatforms=macos \
       -Dvulkan-drivers= -Dglx=disabled -Degl=disabled -Dopengl=false \
       -Dgles1=disabled -Dgles2=disabled -Dbuild-tests=false \
-      "-Dc_args=-I$SHIM/include -I$HOSTDEPS/include -include $SHIM/include/ruby_host_shim.h" \
-      "-Dcpp_args=-I$SHIM/include -I$HOSTDEPS/include -include $SHIM/include/ruby_host_shim.h" \
+      "-Dc_args=-I$SHIM/include -I$HOSTDEPS/include -DRUBY_HOST_BUILD -include $SHIM/include/ruby_host_shim.h" \
+      "-Dcpp_args=-I$SHIM/include -I$HOSTDEPS/include -DRUBY_HOST_BUILD -include $SHIM/include/ruby_host_shim.h" \
       $LINK_ARGS \
       --wrap-mode=nodownload
   fi
