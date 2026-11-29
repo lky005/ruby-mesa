@@ -1,0 +1,45 @@
+name: vk-debug
+
+# Temporary interactive session for the VK gates. Deleted once the
+# host-deps and build sequence is validated on a live runner.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ssh:
+    runs-on: macos-15
+    timeout-minutes: 190
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Start tmate session
+        timeout-minutes: 15
+        run: |
+          brew install tmate
+          rm -f /tmp/vk.sock /tmp/tmate-conn.txt /tmp/vk-debug.stop
+          tmate -S /tmp/vk.sock new-session -d -s main
+          tmate -S /tmp/vk.sock wait tmate-ready
+          {
+            echo "SSH=$(tmate -S /tmp/vk.sock display -p '#{tmate_ssh}')"
+            echo "WEB=$(tmate -S /tmp/vk.sock display -p '#{tmate_web}')"
+            echo "PWD=$(pwd)"
+          } | tee /tmp/tmate-conn.txt
+
+      - name: Publish connection string
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: tmate-conn
+          path: /tmp/tmate-conn.txt
+          retention-days: 1
+
+      - name: Keep the job alive
+        timeout-minutes: 170
+        run: |
+          for i in $(seq 1 170); do
+            if [ -f /tmp/vk-debug.stop ]; then echo "stop requested"; break; fi
+            sleep 60
+          done
