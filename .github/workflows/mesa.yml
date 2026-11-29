@@ -146,14 +146,14 @@ jobs:
           : > ci-logs/01-toolchain.log
           git config --global http.lowSpeedLimit 1000
           git config --global http.lowSpeedTime 60
-          brew install llvm@19 bison pkgconf glslang 2>&1 | tee -a ci-logs/01-toolchain.log
+          brew install llvm@19 bison pkgconf glslang zstd 2>&1 | tee -a ci-logs/01-toolchain.log
           LLVM_PREFIX=$(brew --prefix llvm@19)
           BISON_PREFIX=$(brew --prefix bison)
           PKGCONF_PREFIX=$(brew --prefix pkgconf)
           GLSLANG_PREFIX=$(brew --prefix glslang)
           python3 -m venv .venv
-          .venv/bin/pip install --upgrade pip >/dev/null
-          .venv/bin/pip install meson==1.7.2 ninja==1.11.1 packaging setuptools mako pyyaml 2>&1 | tee -a ci-logs/01-toolchain.log
+          .venv/bin/pip install --timeout 60 --retries 2 --upgrade pip >/dev/null
+          .venv/bin/pip install --timeout 60 --retries 2 meson==1.7.2 ninja==1.11.1 packaging setuptools mako pyyaml 2>&1 | tee -a ci-logs/01-toolchain.log
           echo "TOOLBIN=$LLVM_PREFIX/bin" >> "$GITHUB_ENV"
           echo "BISON=$BISON_PREFIX/bin" >> "$GITHUB_ENV"
           echo "LLVM_CONFIG=$LLVM_PREFIX/bin/llvm-config" >> "$GITHUB_ENV"
@@ -244,14 +244,12 @@ jobs:
           git -C jimvulkan checkout FETCH_HEAD 2>&1 | tee -a ci-logs/09-vk-fetch.log
           sh scripts/apply-patches.sh jimvulkan vk 2>&1 | tee -a ci-logs/09-vk-fetch.log
 
-      - name: Prepare VK tree (vulkan_beta.h, pregen)
+      - name: Prepare VK tree (vulkan_beta.h)
         timeout-minutes: 5
         run: |
           set -o pipefail
           : > ci-logs/10-vk-prep.log
           cp mesa/include/vulkan/vulkan_beta.h jimvulkan/include/vulkan/ 2>&1 | tee -a ci-logs/10-vk-prep.log
-          mkdir -p jimvulkan/src/panfrost/libpan/pregen
-          cp pregen/libpan_shaders_v9.h pregen/libpan_shaders_v9.c              pregen/libpan_v9.h pregen/libpan_v9.cpp              jimvulkan/src/panfrost/libpan/pregen/ 2>&1 | tee -a ci-logs/10-vk-prep.log
 
       - name: Configure and build the PanVK ICD
         timeout-minutes: 60
@@ -260,6 +258,14 @@ jobs:
           : > ci-logs/11-icd-build.log
           export PATH="$PWD/hostbin:$PATH"
           meson setup build-ios-vk jimvulkan --cross-file scripts/ios-arm64-cross.txt             -Dvulkan-drivers=panfrost -Dgallium-drivers= -Dplatforms=macos             -Dmesa-clc=system -Dprecomp-compiler=system -Dllvm=disabled             -Dglx=disabled -Degl=disabled -Dopengl=false -Dgles1=disabled -Dgles2=disabled             -Dspirv-tools=disabled -Dshader-cache=disabled -Dzstd=disabled             -Dbuild-tests=false             "-Dc_args=-I$PWD/shim/include" --wrap-mode=nodownload 2>&1 | tee -a ci-logs/11-icd-build.log
+          # The unmodified dispatch tables reference entry points this build
+          # does not implement; this first link is expected to fail and is
+          # patched by the three passes below, then relinked.
+          ninja -C build-ios-vk 2>&1 | tee -a ci-logs/11-icd-build.log || true
+          python3 scripts/vk-null-pass/apply_subset_null.py --build "$PWD/build-ios-vk" 2>&1 | tee -a ci-logs/11-icd-build.log
+          python3 scripts/vk-null-pass/fill_device_gaps.py --build "$PWD/build-ios-vk" 2>&1 | tee -a ci-logs/11-icd-build.log
+          python3 scripts/vk-null-pass/make_unimpl_stubs.py --tree "$PWD/jimvulkan" --build "$PWD/build-ios-vk" 2>&1 | tee -a ci-logs/11-icd-build.log
+          touch build-ios-vk/src/panfrost/vulkan/panvk_entrypoints.c build-ios-vk/src/vulkan/wsi/wsi_common_entrypoints.c build-ios-vk/src/vulkan/runtime/vk_common_entrypoints.c build-ios-vk/src/vulkan/runtime/vk_cmd_enqueue_entrypoints.c 2>/dev/null || true
           ninja -C build-ios-vk 2>&1 | tee -a ci-logs/11-icd-build.log
 
       - name: Smoke apps and hashes
@@ -268,10 +274,11 @@ jobs:
           set -o pipefail
           : > ci-logs/12-smoke.log
           mkdir -p build-vk
-          MESA_DIR="$PWD/jimvulkan" bash scripts/build-bench.sh vkcube3d 2>&1 | tee -a ci-logs/12-smoke.log || true
+          MESA_DIR="$PWD/jimvulkan" bash scripts/build-bench.sh vkcube3d 2>&1 | tee -a ci-logs/12-smoke.log
           find build-ios-vk -name 'libvulkan_panfrost*.dylib' -exec cp {} build-vk/ \; 2>&1 | tee -a ci-logs/12-smoke.log
-          cp vkcube3d build-vk/ 2>/dev/null || true
-          shasum -a 256 build-vk/* 2>/dev/null | tee build-vk/SHA256SUMS | tee -a ci-logs/12-smoke.log || true
+          test -f build-vk/libvulkan_panfrost.dylib
+          cp vkcube3d build-vk/
+          shasum -a 256 build-vk/* | tee build-vk/SHA256SUMS | tee -a ci-logs/12-smoke.log
 
       - name: Upload step logs
         if: always()

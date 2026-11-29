@@ -29,6 +29,13 @@ SHIM=${SHIM:-$REPO/shim}
 LIPO=${LIPO:-$ROOT/shimbin}
 BISON=${BISON:-$ROOT/bison/bin}
 LLD=${LLD:-}
+# brew LLVM is built with zstd; the keg is not on the default link path.
+if command -v brew >/dev/null 2>&1; then
+  ZSTD_PREFIX=$(brew --prefix zstd 2>/dev/null || true)
+  if [ -n "$ZSTD_PREFIX" ] && [ -d "$ZSTD_PREFIX/lib" ]; then
+    export LIBRARY_PATH="$ZSTD_PREFIX/lib${LIBRARY_PATH:+:$LIBRARY_PATH}"
+  fi
+fi
 LINK_ARGS="-Dcpp_link_args=-lc++abi"
 if [ -n "$LLD" ]; then
   LINK_ARGS="-Dc_link_args=-fuse-ld=$LLD -Dcpp_link_args=-fuse-ld=$LLD -lc++abi"
@@ -78,8 +85,8 @@ pregen)
       -Dshared-llvm=disabled $RTTI_ARG -Dplatforms=macos \
       -Dvulkan-drivers= -Dglx=disabled -Degl=disabled -Dopengl=false \
       -Dgles1=disabled -Dgles2=disabled -Dbuild-tests=false \
-      "-Dc_args=-I$SHIM/include -I$HOSTDEPS/include" \
-      "-Dcpp_args=-I$SHIM/include -I$HOSTDEPS/include" \
+      "-Dc_args=-I$SHIM/include -I$HOSTDEPS/include -DRUBY_HOST_BUILD -include $SHIM/include/ruby_host_shim.h" \
+      "-Dcpp_args=-I$SHIM/include -I$HOSTDEPS/include -DRUBY_HOST_BUILD -include $SHIM/include/ruby_host_shim.h" \
       $LINK_ARGS \
       --wrap-mode=nodownload
   fi
