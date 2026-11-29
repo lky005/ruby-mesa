@@ -9,6 +9,7 @@ on:
   push:
     paths:
       - ".github/workflows/vk-debug.yml"
+      - "shim/**"
 
 concurrency:
   group: vk-full-debug-${{ github.ref }}
