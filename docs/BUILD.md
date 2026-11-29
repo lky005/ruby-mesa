@@ -19,15 +19,24 @@ toolchain/
 └── shimbin/         lipo shim (bin/lipo)
 ```
 
-The cross-build stub headers live in the repository itself
-(`shim/include`: libdrm headers plus the `sys/sysmacros.h` and
-`sys/eventfd.h` stubs); `p33-build.sh` uses `SHIM=<repo>/shim` by default.
+The build-only stubs live in the repository itself (`shim/include`: libdrm
+headers, `sys/sysmacros.h`, and `sys/eventfd.h` / `sys/timerfd.h` with
+`eventfd_t` and the read/write helpers). The native pregen build defines
+`RUBY_HOST_BUILD`, which turns those two headers into inline ENOSYS stubs and
+force-includes `ruby_host_shim.h` for `sched_setscheduler`; the iOS builds keep
+declarations only, and the VK tree supplies the definitions in
+`rubygpu_drm_stub.c`.
+`p33-build.sh` uses `SHIM=<repo>/shim` by default.
 
 Versions the gates were built with: Python 3.12.13, meson 1.7.2, ninja
 1.11.1, LLVM 19.1.7, SPIRV-Tools 2025.5, glslang 16.6.0, Bison 3.8.2,
 libdrm headers 2.4.131. The iOS SDK is whatever `xcrun --sdk iphoneos
 --show-sdk-path` reports (iPhoneOS18.0 at pin time); the cross file is
 generated, never hard-coded.
+
+On a Homebrew host the native pregen build also puts the brew zstd keg on
+`LIBRARY_PATH`: brew's LLVM links `-lzstd`, but that keg is not on the default
+link path.
 
 ## GL tree (Mesa 49f13b7 + p33a + p33b)
 
@@ -59,16 +68,40 @@ Notes:
 ```sh
 sh scripts/apply-patches.sh jimvulkan vk
 
-# The VK tree reuses the P3.3 host tools (mesa_clc, vtn_bindgen2,
-# panfrost_compile) and the v9 pregen. Configure line used:
+# The VK tree reuses the host tools (mesa_clc, vtn_bindgen2,
+# panfrost_compile) built from the pristine Mesa tree; it ships its own
+# libpan pregen. Do not overwrite jimvulkan/src/panfrost/libpan/pregen/*
+# with the Mesa pregen: the VK tree needs the xfb/tess/gs entries.
 meson setup build-ios-vk jimvulkan --cross-file scripts/ios-arm64-cross.txt \
   -Dgallium-drivers= -Dvulkan-drivers=panfrost -Dllvm=disabled \
   -Dmesa-clc=system -Dprecomp-compiler=system -Dplatforms=macos \
   -Dglx=disabled -Dspirv-tools=disabled -Dshader-cache=disabled \
-  -Dbuild-tests=false -Dc_args=-I$PWD/shim/include \
+  -Dzstd=disabled -Dbuild-tests=false -Dc_args=-I$PWD/shim/include \
   --wrap-mode=nodownload
+
+# PanVK v9 implements a subset of the dispatch tables, so the first link
+# fails on undefined entry points. Patch the generated tables, then relink.
+ninja -C build-ios-vk || true
+python3 scripts/vk-null-pass/apply_subset_null.py --build build-ios-vk
+python3 scripts/vk-null-pass/fill_device_gaps.py --build build-ios-vk
+python3 scripts/vk-null-pass/make_unimpl_stubs.py --tree jimvulkan \
+  --build build-ios-vk
+touch build-ios-vk/src/panfrost/vulkan/panvk_entrypoints.c \
+      build-ios-vk/src/vulkan/wsi/wsi_common_entrypoints.c \
+      build-ios-vk/src/vulkan/runtime/vk_common_entrypoints.c \
+      build-ios-vk/src/vulkan/runtime/vk_cmd_enqueue_entrypoints.c
 ninja -C build-ios-vk
+
+# Package: ad-hoc sign the ICD and record its identity.
+codesign --force --sign - --timestamp=none \
+  build-ios-vk/src/panfrost/vulkan/libvulkan_panfrost.dylib
+otool -L build-ios-vk/src/panfrost/vulkan/libvulkan_panfrost.dylib
+dwarfdump --uuid build-ios-vk/src/panfrost/vulkan/libvulkan_panfrost.dylib
 ```
+
+The generated dylib is `libvulkan_panfrost.dylib` (arm64, iOS 15.0+) and
+links only Apple system libraries. The null pass prints its counts; on the
+2026-11-29 CI run it nulled 9,104 slots, gap-filled 354 and stubbed 311.
 
 `p35-a2.patch` carries the 11 fixups the original milestone applied
 (`fix_kbase` stubs, meson hooks, WSI drop, arch loop -> [9], pregen wiring,
@@ -80,6 +113,10 @@ Smoke apps:
 MESA_DIR=./jimvulkan bash scripts/build-bench.sh vkcube3d
 MESA_DIR=./jimvulkan bash scripts/build-bench.sh vkbench 1080x2400
 ```
+
+`vkcube3d` needs the committed `examples/cube3d_spv.h` (generated from the
+four small shaders; regenerate with glslang and a u32-array script if the
+shaders change).
 
 ## Runtime reminders
 
