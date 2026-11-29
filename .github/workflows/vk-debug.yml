@@ -169,10 +169,11 @@ jobs:
           set -o pipefail
           : > ci-logs/12-smoke.log
           mkdir -p build-vk
-          MESA_DIR="$PWD/jimvulkan" bash scripts/build-bench.sh vkcube3d 2>&1 | tee -a ci-logs/12-smoke.log || true
+          MESA_DIR="$PWD/jimvulkan" bash scripts/build-bench.sh vkcube3d 2>&1 | tee -a ci-logs/12-smoke.log
           find build-ios-vk -name 'libvulkan_panfrost*.dylib' -exec cp {} build-vk/ \; 2>&1 | tee -a ci-logs/12-smoke.log
-          cp vkcube3d build-vk/ 2>/dev/null || true
-          shasum -a 256 build-vk/* 2>/dev/null | tee build-vk/SHA256SUMS | tee -a ci-logs/12-smoke.log || true
+          test -f build-vk/libvulkan_panfrost.dylib
+          cp vkcube3d build-vk/
+          shasum -a 256 build-vk/* | tee build-vk/SHA256SUMS | tee -a ci-logs/12-smoke.log
 
       - name: Upload diagnostic logs
         if: always()
