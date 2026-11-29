@@ -278,6 +278,10 @@ jobs:
           find build-ios-vk -name 'libvulkan_panfrost*.dylib' -exec cp {} build-vk/ \; 2>&1 | tee -a ci-logs/12-smoke.log
           test -f build-vk/libvulkan_panfrost.dylib
           cp vkcube3d build-vk/
+          codesign --force --sign - --timestamp=none build-vk/libvulkan_panfrost.dylib 2>&1 | tee -a ci-logs/12-smoke.log
+          otool -L build-vk/libvulkan_panfrost.dylib 2>&1 | tee -a ci-logs/12-smoke.log
+          dwarfdump --uuid build-vk/libvulkan_panfrost.dylib 2>&1 | tee -a ci-logs/12-smoke.log
+          file build-vk/libvulkan_panfrost.dylib 2>&1 | tee -a ci-logs/12-smoke.log
           shasum -a 256 build-vk/* | tee build-vk/SHA256SUMS | tee -a ci-logs/12-smoke.log
 
       - name: Upload step logs
