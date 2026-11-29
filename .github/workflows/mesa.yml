@@ -124,23 +124,36 @@ jobs:
           name: ruby-gl-ios
           path: build/
 
+  # The 2026-11-28 run hung inside the old monolithic Host deps step and its
+  # job log was never retrievable. Every step below is time-boxed and tees to
+  # ci-logs/, which is uploaded unconditionally.
   vk-gates:
     if: github.event_name == 'workflow_dispatch' && inputs.full_build == 'true' && inputs.target != 'gl'
     runs-on: macos-15
-    timeout-minutes: 360
+    timeout-minutes: 240
+    env:
+      GIT_TERMINAL_PROMPT: "0"
+      HOMEBREW_NO_AUTO_UPDATE: "1"
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        timeout-minutes: 10
 
       - name: Toolchain (brew + venv)
+        timeout-minutes: 20
         run: |
-          brew install llvm@19 bison pkgconf glslang
+          set -o pipefail
+          mkdir -p ci-logs
+          : > ci-logs/01-toolchain.log
+          git config --global http.lowSpeedLimit 1000
+          git config --global http.lowSpeedTime 60
+          brew install llvm@19 bison pkgconf glslang 2>&1 | tee -a ci-logs/01-toolchain.log
           LLVM_PREFIX=$(brew --prefix llvm@19)
           BISON_PREFIX=$(brew --prefix bison)
           PKGCONF_PREFIX=$(brew --prefix pkgconf)
           GLSLANG_PREFIX=$(brew --prefix glslang)
           python3 -m venv .venv
           .venv/bin/pip install --upgrade pip >/dev/null
-          .venv/bin/pip install meson==1.7.2 ninja==1.11.1 packaging setuptools mako pyyaml
+          .venv/bin/pip install meson==1.7.2 ninja==1.11.1 packaging setuptools mako pyyaml 2>&1 | tee -a ci-logs/01-toolchain.log
           echo "TOOLBIN=$LLVM_PREFIX/bin" >> "$GITHUB_ENV"
           echo "BISON=$BISON_PREFIX/bin" >> "$GITHUB_ENV"
           echo "LLVM_CONFIG=$LLVM_PREFIX/bin/llvm-config" >> "$GITHUB_ENV"
@@ -153,68 +166,122 @@ jobs:
           echo "$PKGCONF_PREFIX/bin" >> "$GITHUB_PATH"
           echo "$GLSLANG_PREFIX/bin" >> "$GITHUB_PATH"
 
-      - name: Host deps (SPIRV-Tools 2025.5 + SPIRV-LLVM-Translator 19.1.0)
+      - name: Host deps - SPIRV-Tools source and pinned headers
+        timeout-minutes: 15
         run: |
-          git clone --depth 1 --branch v2025.5 https://github.com/KhronosGroup/SPIRV-Tools.git spirv-tools
+          set -o pipefail
+          : > ci-logs/02-spirv-tools-src.log
+          git clone --depth 1 --branch v2025.5 https://github.com/KhronosGroup/SPIRV-Tools.git spirv-tools 2>&1 | tee -a ci-logs/02-spirv-tools-src.log
           HDR_SHA=$(sed -n "s/.*'spirv_headers_revision': '\([0-9a-f]\{40\}\)'.*/\1/p" spirv-tools/DEPS | head -1)
-          echo "spirv-headers pin: $HDR_SHA"
+          echo "spirv-headers pin: $HDR_SHA" | tee -a ci-logs/02-spirv-tools-src.log
+          test -n "$HDR_SHA"
           git init -q spirv-headers
           git -C spirv-headers remote add origin https://github.com/KhronosGroup/SPIRV-Headers.git
-          git -C spirv-headers fetch -q --depth 1 origin "$HDR_SHA"
-          git -C spirv-headers checkout -q FETCH_HEAD
-          cmake -S spirv-tools -B spirv-tools/build             -DCMAKE_BUILD_TYPE=Release -DSPIRV_SKIP_TESTS=ON             -DSPIRV_SKIP_EXECUTABLES=ON -DSPIRV-Headers_SOURCE_DIR="$PWD/spirv-headers"             -DCMAKE_INSTALL_PREFIX="$PWD/hostdeps"
-          cmake --build spirv-tools/build -j
-          cmake --install spirv-tools/build
-          git clone --depth 1 --branch v19.1.0 https://github.com/KhronosGroup/SPIRV-LLVM-Translator.git spv-llvm
-          cmake -S spv-llvm -B spv-llvm/build -DCMAKE_BUILD_TYPE=Release             -DLLVM_DIR="$(brew --prefix llvm@19)/lib/cmake/llvm"             -DCMAKE_INSTALL_PREFIX="$PWD/hostdeps"
-          cmake --build spv-llvm/build -j
-          cmake --install spv-llvm/build
+          git -C spirv-headers fetch --depth 1 origin "$HDR_SHA" 2>&1 | tee -a ci-logs/02-spirv-tools-src.log
+          git -C spirv-headers checkout FETCH_HEAD 2>&1 | tee -a ci-logs/02-spirv-tools-src.log
+
+      - name: Host deps - build and install SPIRV-Tools
+        timeout-minutes: 45
+        run: |
+          set -o pipefail
+          : > ci-logs/03-spirv-tools-build.log
+          cmake -S spirv-tools -B spirv-tools/build             -DCMAKE_BUILD_TYPE=Release -DSPIRV_SKIP_TESTS=ON             -DSPIRV_SKIP_EXECUTABLES=ON -DSPIRV-Headers_SOURCE_DIR="$PWD/spirv-headers"             -DCMAKE_INSTALL_PREFIX="$PWD/hostdeps" 2>&1 | tee -a ci-logs/03-spirv-tools-build.log
+          cmake --build spirv-tools/build -j "$(sysctl -n hw.ncpu)" 2>&1 | tee -a ci-logs/03-spirv-tools-build.log
+          cmake --install spirv-tools/build 2>&1 | tee -a ci-logs/03-spirv-tools-build.log
+
+      - name: Host deps - SPIRV-LLVM-Translator source
+        timeout-minutes: 15
+        run: |
+          set -o pipefail
+          : > ci-logs/04-llvmspirv-src.log
+          git clone --depth 1 --branch v19.1.0 https://github.com/KhronosGroup/SPIRV-LLVM-Translator.git spv-llvm 2>&1 | tee -a ci-logs/04-llvmspirv-src.log
+
+      - name: Host deps - build and install SPIRV-LLVM-Translator
+        timeout-minutes: 75
+        run: |
+          set -o pipefail
+          : > ci-logs/05-llvmspirv-build.log
+          cmake -S spv-llvm -B spv-llvm/build -DCMAKE_BUILD_TYPE=Release             -DLLVM_DIR="$(brew --prefix llvm@19)/lib/cmake/llvm"             -DCMAKE_INSTALL_PREFIX="$PWD/hostdeps" 2>&1 | tee -a ci-logs/05-llvmspirv-build.log
+          cmake --build spv-llvm/build -j "$(sysctl -n hw.ncpu)" 2>&1 | tee -a ci-logs/05-llvmspirv-build.log
+          cmake --install spv-llvm/build 2>&1 | tee -a ci-logs/05-llvmspirv-build.log
           echo "HOSTDEPS=$PWD/hostdeps" >> "$GITHUB_ENV"
           echo "PKG_CONFIG_PATH=$PWD/hostdeps/lib/pkgconfig" >> "$GITHUB_ENV"
-          ls hostdeps/lib | grep -iE 'spirv|llvmspirv'
+          ls hostdeps/lib | grep -iE 'spirv|llvmspirv' | tee -a ci-logs/05-llvmspirv-build.log
 
       - name: Cross file
+        timeout-minutes: 5
         run: |
-          sh scripts/gen-cross.sh
-          cat scripts/ios-arm64-cross.txt
+          set -o pipefail
+          : > ci-logs/06-cross.log
+          sh scripts/gen-cross.sh 2>&1 | tee -a ci-logs/06-cross.log
+          cat scripts/ios-arm64-cross.txt 2>&1 | tee -a ci-logs/06-cross.log
 
       - name: Fetch pristine Mesa (host tools source, no patches)
+        timeout-minutes: 15
         run: |
+          set -o pipefail
+          : > ci-logs/07-mesa-fetch.log
           git init mesa
           git -C mesa remote add origin https://github.com/chaotic-cx/mesa-mirror.git
-          git -C mesa fetch --depth 1 origin "$MESA_PIN"
-          git -C mesa checkout -q FETCH_HEAD
+          git -C mesa fetch --depth 1 origin "$MESA_PIN" 2>&1 | tee -a ci-logs/07-mesa-fetch.log
+          git -C mesa checkout FETCH_HEAD 2>&1 | tee -a ci-logs/07-mesa-fetch.log
 
       - name: Build host tools and pregen from the pristine tree
-        run: MESA="$PWD/mesa" bash scripts/p33-build.sh pregen
+        timeout-minutes: 60
+        run: |
+          set -o pipefail
+          : > ci-logs/08-hosttools.log
+          MESA="$PWD/mesa" bash scripts/p33-build.sh pregen 2>&1 | tee -a ci-logs/08-hosttools.log
 
       - name: Fetch and patch VK tree
+        timeout-minutes: 15
         run: |
+          set -o pipefail
+          : > ci-logs/09-vk-fetch.log
           git init jimvulkan
           git -C jimvulkan remote add origin https://github.com/JimVulkan/mali-panvk.git
-          git -C jimvulkan fetch --depth 1 origin "$JV_PIN"
-          git -C jimvulkan checkout -q FETCH_HEAD
-          sh scripts/apply-patches.sh jimvulkan vk
+          git -C jimvulkan fetch --depth 1 origin "$JV_PIN" 2>&1 | tee -a ci-logs/09-vk-fetch.log
+          git -C jimvulkan checkout FETCH_HEAD 2>&1 | tee -a ci-logs/09-vk-fetch.log
+          sh scripts/apply-patches.sh jimvulkan vk 2>&1 | tee -a ci-logs/09-vk-fetch.log
 
       - name: Prepare VK tree (vulkan_beta.h, pregen)
+        timeout-minutes: 5
         run: |
-          cp mesa/include/vulkan/vulkan_beta.h jimvulkan/include/vulkan/
+          set -o pipefail
+          : > ci-logs/10-vk-prep.log
+          cp mesa/include/vulkan/vulkan_beta.h jimvulkan/include/vulkan/ 2>&1 | tee -a ci-logs/10-vk-prep.log
           mkdir -p jimvulkan/src/panfrost/libpan/pregen
-          cp pregen/libpan_shaders_v9.h pregen/libpan_shaders_v9.c              pregen/libpan_v9.h pregen/libpan_v9.cpp              jimvulkan/src/panfrost/libpan/pregen/
+          cp pregen/libpan_shaders_v9.h pregen/libpan_shaders_v9.c              pregen/libpan_v9.h pregen/libpan_v9.cpp              jimvulkan/src/panfrost/libpan/pregen/ 2>&1 | tee -a ci-logs/10-vk-prep.log
 
       - name: Configure and build the PanVK ICD
+        timeout-minutes: 60
         run: |
+          set -o pipefail
+          : > ci-logs/11-icd-build.log
           export PATH="$PWD/hostbin:$PATH"
-          meson setup build-ios-vk jimvulkan --cross-file scripts/ios-arm64-cross.txt             -Dvulkan-drivers=panfrost -Dgallium-drivers= -Dplatforms=macos             -Dmesa-clc=system -Dprecomp-compiler=system -Dllvm=disabled             -Dglx=disabled -Degl=disabled -Dopengl=false -Dgles1=disabled -Dgles2=disabled             -Dspirv-tools=disabled -Dshader-cache=disabled -Dzstd=disabled             -Dbuild-tests=false             "-Dc_args=-I$PWD/shim/include" --wrap-mode=nodownload
-          ninja -C build-ios-vk
+          meson setup build-ios-vk jimvulkan --cross-file scripts/ios-arm64-cross.txt             -Dvulkan-drivers=panfrost -Dgallium-drivers= -Dplatforms=macos             -Dmesa-clc=system -Dprecomp-compiler=system -Dllvm=disabled             -Dglx=disabled -Degl=disabled -Dopengl=false -Dgles1=disabled -Dgles2=disabled             -Dspirv-tools=disabled -Dshader-cache=disabled -Dzstd=disabled             -Dbuild-tests=false             "-Dc_args=-I$PWD/shim/include" --wrap-mode=nodownload 2>&1 | tee -a ci-logs/11-icd-build.log
+          ninja -C build-ios-vk 2>&1 | tee -a ci-logs/11-icd-build.log
 
       - name: Smoke apps and hashes
+        timeout-minutes: 20
         run: |
+          set -o pipefail
+          : > ci-logs/12-smoke.log
           mkdir -p build-vk
-          MESA_DIR="$PWD/jimvulkan" bash scripts/build-bench.sh vkcube3d || true
-          find build-ios-vk -name 'libvulkan_panfrost*.dylib' -exec cp {} build-vk/ \;
+          MESA_DIR="$PWD/jimvulkan" bash scripts/build-bench.sh vkcube3d 2>&1 | tee -a ci-logs/12-smoke.log || true
+          find build-ios-vk -name 'libvulkan_panfrost*.dylib' -exec cp {} build-vk/ \; 2>&1 | tee -a ci-logs/12-smoke.log
           cp vkcube3d build-vk/ 2>/dev/null || true
-          shasum -a 256 build-vk/* 2>/dev/null | tee build-vk/SHA256SUMS || true
+          shasum -a 256 build-vk/* 2>/dev/null | tee build-vk/SHA256SUMS | tee -a ci-logs/12-smoke.log || true
+
+      - name: Upload step logs
+        if: always()
+        timeout-minutes: 10
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: vk-ci-logs
+          path: ci-logs/
+          if-no-files-found: warn
+          retention-days: 14
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
