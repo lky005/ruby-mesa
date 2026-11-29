@@ -1,8 +1,8 @@
-name: vk-hostdeps-debug
+name: vk-full-debug
 
-# Branch-only diagnostic for the VK host-deps stage: bounded sub-steps,
-# network timeouts, and ci-logs/ uploaded even when a step fails or times out.
-# Removed once the hang point is identified and folded into mesa.yml.
+# Branch-only end-to-end run for the VK gates: every step is bounded and
+# tees to ci-logs/, uploaded even when a step fails or times out. Removed
+# once the sequence is validated and folded into mesa.yml.
 
 on:
   workflow_dispatch:
@@ -11,18 +11,20 @@ on:
       - ".github/workflows/vk-debug.yml"
 
 concurrency:
-  group: vk-hostdeps-debug-${{ github.ref }}
+  group: vk-full-debug-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:
   contents: read
 
 env:
+  MESA_PIN: 49f13b7fd40bbd5d6659c740a79b0608ae8d28ba
+  JV_PIN: 58f2c55854bd48b18df756edb11f187af9cd2fde
   GIT_TERMINAL_PROMPT: "0"
   HOMEBREW_NO_AUTO_UPDATE: "1"
 
 jobs:
-  hostdeps:
+  vk:
     runs-on: macos-15
     timeout-minutes: 240
     steps:
@@ -45,6 +47,8 @@ jobs:
           python3 -m venv .venv
           .venv/bin/pip install --timeout 60 --retries 2 --upgrade pip >/dev/null
           .venv/bin/pip install --timeout 60 --retries 2 meson==1.7.2 ninja==1.11.1 packaging setuptools mako pyyaml 2>&1 | tee -a ci-logs/01-toolchain.log
+          echo "TOOLBIN=$LLVM_PREFIX/bin" >> "$GITHUB_ENV"
+          echo "BISON=$BISON_PREFIX/bin" >> "$GITHUB_ENV"
           echo "LLVM_CONFIG=$LLVM_PREFIX/bin/llvm-config" >> "$GITHUB_ENV"
           echo "PKG_CONFIG=$PKGCONF_PREFIX/bin/pkg-config" >> "$GITHUB_ENV"
           echo "PKG_CONFIG_LIBDIR=" >> "$GITHUB_ENV"
@@ -93,14 +97,87 @@ jobs:
           cmake -S spv-llvm -B spv-llvm/build -DCMAKE_BUILD_TYPE=Release             -DLLVM_DIR="$(brew --prefix llvm@19)/lib/cmake/llvm"             -DCMAKE_INSTALL_PREFIX="$PWD/hostdeps" 2>&1 | tee -a ci-logs/05-llvmspirv-build.log
           cmake --build spv-llvm/build -j "$(sysctl -n hw.ncpu)" 2>&1 | tee -a ci-logs/05-llvmspirv-build.log
           cmake --install spv-llvm/build 2>&1 | tee -a ci-logs/05-llvmspirv-build.log
+          echo "HOSTDEPS=$PWD/hostdeps" >> "$GITHUB_ENV"
+          echo "PKG_CONFIG_PATH=$PWD/hostdeps/lib/pkgconfig" >> "$GITHUB_ENV"
           ls hostdeps/lib | grep -iE 'spirv|llvmspirv' | tee -a ci-logs/05-llvmspirv-build.log
 
-      - name: Upload host-deps logs
+      - name: Cross file
+        timeout-minutes: 5
+        run: |
+          set -o pipefail
+          : > ci-logs/06-cross.log
+          sh scripts/gen-cross.sh 2>&1 | tee -a ci-logs/06-cross.log
+          cat scripts/ios-arm64-cross.txt 2>&1 | tee -a ci-logs/06-cross.log
+
+      - name: Fetch pristine Mesa (host tools source, no patches)
+        timeout-minutes: 15
+        run: |
+          set -o pipefail
+          : > ci-logs/07-mesa-fetch.log
+          git init mesa
+          git -C mesa remote add origin https://github.com/chaotic-cx/mesa-mirror.git
+          git -C mesa -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=60 fetch --depth 1 origin "$MESA_PIN" 2>&1 | tee -a ci-logs/07-mesa-fetch.log
+          git -C mesa checkout FETCH_HEAD 2>&1 | tee -a ci-logs/07-mesa-fetch.log
+
+      - name: Build host tools and pregen from the pristine tree
+        timeout-minutes: 60
+        run: |
+          set -o pipefail
+          : > ci-logs/08-hosttools.log
+          MESA="$PWD/mesa" bash scripts/p33-build.sh pregen 2>&1 | tee -a ci-logs/08-hosttools.log
+
+      - name: Fetch and patch VK tree
+        timeout-minutes: 15
+        run: |
+          set -o pipefail
+          : > ci-logs/09-vk-fetch.log
+          git init jimvulkan
+          git -C jimvulkan remote add origin https://github.com/JimVulkan/mali-panvk.git
+          git -C jimvulkan -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=60 fetch --depth 1 origin "$JV_PIN" 2>&1 | tee -a ci-logs/09-vk-fetch.log
+          git -C jimvulkan checkout FETCH_HEAD 2>&1 | tee -a ci-logs/09-vk-fetch.log
+          sh scripts/apply-patches.sh jimvulkan vk 2>&1 | tee -a ci-logs/09-vk-fetch.log
+
+      - name: Prepare VK tree (vulkan_beta.h, pregen)
+        timeout-minutes: 5
+        run: |
+          set -o pipefail
+          : > ci-logs/10-vk-prep.log
+          cp mesa/include/vulkan/vulkan_beta.h jimvulkan/include/vulkan/ 2>&1 | tee -a ci-logs/10-vk-prep.log
+          mkdir -p jimvulkan/src/panfrost/libpan/pregen
+          cp pregen/libpan_shaders_v9.h pregen/libpan_shaders_v9.c              pregen/libpan_v9.h pregen/libpan_v9.cpp              jimvulkan/src/panfrost/libpan/pregen/ 2>&1 | tee -a ci-logs/10-vk-prep.log
+
+      - name: Configure and build the PanVK ICD
+        timeout-minutes: 60
+        run: |
+          set -o pipefail
+          : > ci-logs/11-icd-build.log
+          export PATH="$PWD/hostbin:$PATH"
+          meson setup build-ios-vk jimvulkan --cross-file scripts/ios-arm64-cross.txt             -Dvulkan-drivers=panfrost -Dgallium-drivers= -Dplatforms=macos             -Dmesa-clc=system -Dprecomp-compiler=system -Dllvm=disabled             -Dglx=disabled -Degl=disabled -Dopengl=false -Dgles1=disabled -Dgles2=disabled             -Dspirv-tools=disabled -Dshader-cache=disabled -Dzstd=disabled             -Dbuild-tests=false             "-Dc_args=-I$PWD/shim/include" --wrap-mode=nodownload 2>&1 | tee -a ci-logs/11-icd-build.log
+          ninja -C build-ios-vk 2>&1 | tee -a ci-logs/11-icd-build.log
+
+      - name: Smoke apps and hashes
+        timeout-minutes: 20
+        run: |
+          set -o pipefail
+          : > ci-logs/12-smoke.log
+          mkdir -p build-vk
+          MESA_DIR="$PWD/jimvulkan" bash scripts/build-bench.sh vkcube3d 2>&1 | tee -a ci-logs/12-smoke.log || true
+          find build-ios-vk -name 'libvulkan_panfrost*.dylib' -exec cp {} build-vk/ \; 2>&1 | tee -a ci-logs/12-smoke.log
+          cp vkcube3d build-vk/ 2>/dev/null || true
+          shasum -a 256 build-vk/* 2>/dev/null | tee build-vk/SHA256SUMS | tee -a ci-logs/12-smoke.log || true
+
+      - name: Upload diagnostic logs
         if: always()
         timeout-minutes: 10
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: vk-hostdeps-logs
+          name: vk-debug-logs
           path: ci-logs/
           if-no-files-found: warn
           retention-days: 7
+
+      - name: Upload VK artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ruby-vk-ios-debug
+          path: build-vk/
