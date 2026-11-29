@@ -5,6 +5,7 @@ name: vk-debug
 
 on:
   workflow_dispatch:
+  push:
 
 permissions:
   contents: read
