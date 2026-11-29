@@ -153,6 +153,14 @@ jobs:
           : > ci-logs/11-icd-build.log
           export PATH="$PWD/hostbin:$PATH"
           meson setup build-ios-vk jimvulkan --cross-file scripts/ios-arm64-cross.txt             -Dvulkan-drivers=panfrost -Dgallium-drivers= -Dplatforms=macos             -Dmesa-clc=system -Dprecomp-compiler=system -Dllvm=disabled             -Dglx=disabled -Degl=disabled -Dopengl=false -Dgles1=disabled -Dgles2=disabled             -Dspirv-tools=disabled -Dshader-cache=disabled -Dzstd=disabled             -Dbuild-tests=false             "-Dc_args=-I$PWD/shim/include" --wrap-mode=nodownload 2>&1 | tee -a ci-logs/11-icd-build.log
+          # The unmodified dispatch tables reference entry points this build
+          # does not implement; this first link is expected to fail and is
+          # patched by the three passes below, then relinked.
+          ninja -C build-ios-vk 2>&1 | tee -a ci-logs/11-icd-build.log || true
+          python3 scripts/vk-null-pass/apply_subset_null.py --build "$PWD/build-ios-vk" 2>&1 | tee -a ci-logs/11-icd-build.log
+          python3 scripts/vk-null-pass/fill_device_gaps.py --build "$PWD/build-ios-vk" 2>&1 | tee -a ci-logs/11-icd-build.log
+          python3 scripts/vk-null-pass/make_unimpl_stubs.py --tree "$PWD/jimvulkan" --build "$PWD/build-ios-vk" 2>&1 | tee -a ci-logs/11-icd-build.log
+          touch build-ios-vk/src/panfrost/vulkan/panvk_entrypoints.c build-ios-vk/src/vulkan/wsi/wsi_common_entrypoints.c build-ios-vk/src/vulkan/runtime/vk_common_entrypoints.c build-ios-vk/src/vulkan/runtime/vk_cmd_enqueue_entrypoints.c 2>/dev/null || true
           ninja -C build-ios-vk 2>&1 | tee -a ci-logs/11-icd-build.log
 
       - name: Smoke apps and hashes
